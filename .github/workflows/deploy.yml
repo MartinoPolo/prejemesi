@@ -3,7 +3,8 @@ name: Deploy (production)
 # Deploys the production branch to Cloudflare Workers once every gate is green. Merging
 # the `dev` → `production` release PR (gated by `checks / required`) is the approval;
 # there is no manual environment approval.
-#   1. `verify` re-runs the reusable check suite for the exact pushed commit.
+#   1. `verify` runs the full check suite (full-checks.yml, including both Playwright
+#      tiers) for the exact pushed commit.
 #   2. `migration-review` validates the committed migration manifest.
 #   3. `deploy` builds, applies pending migrations to the production database
 #      (`db:migrate:prod -- --yes`; DRIFT fails), requires EXACT (`db:verify:prod`),
@@ -26,9 +27,7 @@ concurrency:
 
 jobs:
     verify:
-        uses: ./.github/workflows/checks.yml
-        with:
-            run_e2e: true
+        uses: ./.github/workflows/full-checks.yml
 
     migration-review:
         runs-on: ubuntu-24.04

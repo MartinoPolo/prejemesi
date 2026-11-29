@@ -12,6 +12,20 @@ name: Deploy (staging)
 on:
     push:
         branches: [dev]
+        # Pushes that cannot change the deployed Worker or its migrations skip the deploy.
+        paths-ignore:
+            - '**.md'
+            - 'docs/**'
+            - 'designs/**'
+            - 'archive/**'
+            - 'tests/**'
+            - '.mpx/**'
+            - '.claude/**'
+            - '.agents/**'
+            - '.github/workflows/ci.yml'
+            - '.github/workflows/checks.yml'
+            - '.github/workflows/full-checks.yml'
+            - '.github/workflows/deploy.yml'
     workflow_dispatch:
 
 concurrency:

@@ -1,32 +1,22 @@
 name: CI
 
-# Push to `production` is intentionally not listed: deploy.yml runs the same
-# reusable checks as its `verify` job for the exact deployed commit (issue #110).
-#
-# The CI-tier Playwright suite (`run_e2e: true`) gates every PR and `dev` push so
-# regressions are caught before the merge rather than only at the production
-# deploy gate; deploy.yml re-runs it for the exact deployed commit. The release
-# tier (`run_release`) runs only on PRs targeting `production`, so a red release
-# tier blocks the release PR through `checks / required`.
+# Pull requests only: a merged PR already passed this gate, and the production deploy
+# re-verifies its exact commit with the full suite (deploy.yml → full-checks.yml), so
+# `dev` pushes run no checks (docs/DEPLOYMENT.md#ci-budget).
 
 on:
     pull_request:
         branches: [dev, production]
         types: [opened, synchronize, reopened, labeled]
-    push:
-        branches: [dev]
 
 concurrency:
-    group: ci-${{ github.event.pull_request.number || github.ref }}
+    group: ci-${{ github.event.pull_request.number }}
     cancel-in-progress: true
 
 jobs:
     checks:
-        if: github.event_name == 'push' || github.event.action != 'labeled'
+        if: github.event.action != 'labeled'
         uses: ./.github/workflows/checks.yml
-        with:
-            run_e2e: true
-            run_release: ${{ github.event_name == 'pull_request' && github.base_ref == 'production' }}
 
     performance-report:
         if: >-
