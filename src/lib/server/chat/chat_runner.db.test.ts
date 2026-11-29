@@ -32,7 +32,7 @@ vi.mock('./chat_availability.js', async (importOriginal) => ({
 	chatAvailability: vi.fn(() => Promise.resolve('available')),
 }));
 
-// Wrapped, so a test can fail one claim poll while every other poll queries the database.
+// Wrapped, so a test can fail one claim while later claims query the database.
 vi.mock('./chat_runner_jobs.js', async (importOriginal) => {
 	const original = await importOriginal<typeof ChatRunnerJobsModule>();
 	return { ...original, claimChatRunnerJob: vi.fn(original.claimChatRunnerJob) };
@@ -95,17 +95,12 @@ import { CHAT_RUNNER_LIMITS, chatDayStart, type ChatRunnerLimits } from './limit
 const MANAGER = { id: MANAGER_ID, name: 'Manager', email: 'manager@example.com' };
 const ORIGIN = 'https://prejemesi.cz';
 
-/** Short windows, so a relay or a claim answers within a test. */
+/** A short relay window, so a turn's stream answers within a test. */
 const TEST_LIMITS: ChatRunnerLimits = {
 	...CHAT_RUNNER_LIMITS,
 	relayWindowMs: 60,
 	relayPollIntervalMs: 15,
-	claimWindowMs: 40,
-	claimPollIntervalMs: 10,
 };
-
-/** A claim window that outlasts a stalled poll, for tests that need a second poll to run. */
-const LOADED_MACHINE_CLAIM_LIMITS: ChatRunnerLimits = { ...TEST_LIMITS, claimWindowMs: 2_000 };
 
 const CHAT_RUNNER_TEST_DAY_OFFSET_MS = 2 * 24 * 60 * 60 * 1000;
 
@@ -152,7 +147,12 @@ async function streamedEvents(response: Response): Promise<ChatRelayEvent[]> {
 		.map((chunk) => JSON.parse(chunk.slice('data: '.length)) as ChatRelayEvent);
 }
 
-function runnerRequest(path: string, authorization: string | null, body?: unknown) {
+function runnerRequest(
+	path: string,
+	authorization: string | null,
+	body?: unknown,
+	signal?: AbortSignal,
+) {
 	const headers: Record<string, string> = { 'content-type': 'application/json' };
 	if (authorization !== null) {
 		headers.authorization = authorization;
@@ -161,20 +161,21 @@ function runnerRequest(path: string, authorization: string | null, body?: unknow
 		method: 'POST',
 		headers,
 		body: body === undefined ? undefined : JSON.stringify(body),
+		signal,
 	});
 }
 
 function claim(
 	authorization: string | null = `Bearer ${chatSwitches.secret ?? ''}`,
-	limits: ChatRunnerLimits = TEST_LIMITS,
+	signal?: AbortSignal,
 ) {
 	return handleChatRunnerClaim(
 		{
-			request: runnerRequest('/chat-runner/claim', authorization),
+			request: runnerRequest('/chat-runner/claim', authorization, undefined, signal),
 			url: new URL(`${ORIGIN}/chat-runner/claim`),
 			params: {},
 		},
-		limits,
+		TEST_LIMITS,
 	);
 }
 
@@ -189,8 +190,8 @@ interface ClaimedJob {
 	mcpUrl: string;
 }
 
-async function claimJob(limits: ChatRunnerLimits = TEST_LIMITS): Promise<ClaimedJob> {
-	const response = await claim(undefined, limits);
+async function claimJob(): Promise<ClaimedJob> {
+	const response = await claim();
 	expect(response.status).toBe(200);
 	return (await response.json()) as ClaimedJob;
 }
@@ -495,36 +496,43 @@ describe.skipIf(!DB_READY)('chat runner turns', () => {
 		expect((await readJob(stale.id)).status).toBe(CHAT_RUNNER_JOB_STATUS.pending);
 	});
 
-	it('hands out a waiting job on a later poll when the database connection closed during one', async () => {
-		const { session } = await newChat();
-		const queued = await createJobForChat(session.id);
+	it('answers at once that no job waits, after one look at the database', async () => {
+		expect((await claim()).status).toBe(204);
+		expect(claimChatRunnerJob).toHaveBeenCalledOnce();
+	});
+
+	it('hands a waiting job to the runner in one claim', async () => {
+		const queued = await createJobForChat((await newChat()).session.id);
+
+		expect((await claimJob()).id).toBe(queued.id);
+		expect(claimChatRunnerJob).toHaveBeenCalledOnce();
+	});
+
+	it('gives no job to a runner that hung up before its claim was answered', async () => {
+		const queued = await createJobForChat((await newChat()).session.id);
+		const hungUp = new AbortController();
+		hungUp.abort();
+
+		expect((await claim(undefined, hungUp.signal)).status).toBe(204);
+		expect((await readJob(queued.id)).status).toBe(CHAT_RUNNER_JOB_STATUS.pending);
+		expect((await claimJob()).id).toBe(queued.id);
+	});
+
+	it('answers that no job waits when the database connection closed, and hands the job to the next claim', async () => {
+		const queued = await createJobForChat((await newChat()).session.id);
 		vi.mocked(reportOperationalFailure).mockImplementation(() => undefined);
 		vi.mocked(claimChatRunnerJob).mockRejectedValueOnce(
 			failedDatabaseQuery(postgresConnectionError('CONNECTION_CLOSED')),
 		);
 
-		expect((await claimJob(LOADED_MACHINE_CLAIM_LIMITS)).id).toBe(queued.id);
-		expect(claimChatRunnerJob).toHaveBeenCalledTimes(2);
+		expect((await claim()).status).toBe(204);
 		expect(reportOperationalFailure).toHaveBeenCalledOnce();
 		expect(reportOperationalFailure).toHaveBeenCalledWith(
 			'database',
 			'chat_runner_claim_connection_closed',
 			'warning',
 		);
-	});
-
-	it('answers that no job waits when the database connection closed on every poll', async () => {
-		vi.mocked(reportOperationalFailure).mockImplementation(() => undefined);
-		vi.mocked(claimChatRunnerJob).mockRejectedValue(
-			failedDatabaseQuery(postgresConnectionError('CONNECTION_CLOSED')),
-		);
-
-		expect((await claim()).status).toBe(204);
-		expect(reportOperationalFailure).toHaveBeenCalledWith(
-			'database',
-			'chat_runner_claim_connection_closed',
-			'warning',
-		);
+		expect((await claimJob()).id).toBe(queued.id);
 	});
 
 	it.each([

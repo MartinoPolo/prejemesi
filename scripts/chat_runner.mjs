@@ -34,12 +34,18 @@ export const REPORT_LIMITS = {
 	heartbeatTimeoutMs: 90_000,
 };
 
-const RUNNER_TIMING = {
+export const RUNNER_TIMING = {
 	heartbeatMs: 20_000,
 	turnTimeoutMs: 10 * 60_000,
 	maxBackoffMs: 30_000,
-	// The app holds a claim open for its own polling window, so this only bounds a hung connection.
-	claimTimeoutMs: 60_000,
+	/** The app answers a claim at once, so this only bounds a hung connection. */
+	claimTimeoutMs: 15_000,
+	/**
+	 * The wait after a claim found no job. The app tells a job's user the runner is offline once
+	 * nobody claimed it for `runnerOfflineMs` in src/lib/server/chat/limits.ts; limits.test.ts
+	 * checks this wait plus a claim fits within that.
+	 */
+	idleClaimIntervalMs: 10_000,
 };
 
 /**
@@ -290,8 +296,20 @@ function log(message) {
 	console.log(`${new Date().toISOString().slice(11, 19)} ${message}`);
 }
 
-function delay(milliseconds) {
-	return new Promise((resolve) => setTimeout(resolve, milliseconds));
+/** Resolves after `milliseconds`, or as soon as the optional `signal` aborts. */
+function delay(milliseconds, signal) {
+	if (signal?.aborted) {
+		return Promise.resolve();
+	}
+	return new Promise((resolve) => {
+		const finish = () => {
+			clearTimeout(timer);
+			signal?.removeEventListener('abort', finish);
+			resolve();
+		};
+		const timer = setTimeout(finish, milliseconds);
+		signal?.addEventListener('abort', finish, { once: true });
+	});
 }
 
 const WINDOWS_BATCH_SCRIPT = /\.(cmd|bat)$/i;
@@ -603,7 +621,7 @@ const RUNNER_SETUP_ERROR = {
 /** A setup mistake that retrying cannot fix. */
 class RunnerSetupError extends Error {}
 
-/** Long-polls the app for the next job; null when there is none yet. */
+/** Asks the app for the next job once; null when there is none yet. */
 async function claimJob(config, signal) {
 	const response = await fetch(`${config.appUrl}/chat-runner/claim`, {
 		method: 'POST',
@@ -656,11 +674,12 @@ async function main() {
 			log(
 				`Claim failed (${error instanceof Error ? error.message : error}); retrying in ${backoffMs / 1000} s`,
 			);
-			await delay(backoffMs);
+			await delay(backoffMs, claimAbort.signal);
 			backoffMs = Math.min(backoffMs * 2, RUNNER_TIMING.maxBackoffMs);
 			continue;
 		}
 		if (job === null) {
+			await delay(RUNNER_TIMING.idleClaimIntervalMs, claimAbort.signal);
 			continue;
 		}
 		log(`[${job.id}] claimed, ${[job.model, job.effort].filter(Boolean).join(' ')}`);

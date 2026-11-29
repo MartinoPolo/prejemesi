@@ -45,7 +45,6 @@ import {
 import { storeAssistantMessage } from './chat_store.js';
 import { chatToolQuery, chatTools, runChatToolCalls } from './chat_tools.js';
 import { CHAT_RUNNER_LIMITS, type ChatRunnerLimits } from './limits.js';
-import { waitUnlessAborted } from './wait.js';
 
 /**
  * The chat runner's HTTP API. The runner claims jobs with the operator's secret and reports each
@@ -185,16 +184,16 @@ async function claimChatRunnerJobUnlessConnectionClosed(limits: ChatRunnerLimits
 		if (!isDatabaseConnectionClosed(error)) {
 			throw error;
 		}
-		// The per-request client reconnects on the next poll's query; a claim committed before the
-		// socket closed is failed by the heartbeat timeout.
+		// The runner's next claim reconnects; a claim committed before the socket closed is failed
+		// by the heartbeat timeout.
 		reportOperationalFailure('database', 'chat_runner_claim_connection_closed', 'warning');
 		return null;
 	}
 }
 
 /**
- * `POST /chat-runner/claim`: waits one window for a job and hands the oldest to this runner with
- * its token, or answers 204 so the runner asks again.
+ * `POST /chat-runner/claim`: hands the oldest waiting job to this runner with its token, or
+ * answers 204 at once so the runner asks again later.
  */
 export async function handleChatRunnerClaim(
 	event: ChatRunnerEvent,
@@ -207,37 +206,30 @@ export async function handleChatRunnerClaim(
 	if (!(await presentsSecret(event.request.headers.get('authorization'), secret))) {
 		return unauthorized();
 	}
-	const hungUp = event.request.signal;
-	const deadline = Date.now() + limits.claimWindowMs;
 	// A runner that hung up must not claim a job it would never run.
-	while (!hungUp.aborted) {
-		const claimed = await claimChatRunnerJobUnlessConnectionClosed(limits);
-		if (claimed !== null) {
-			const { job, token } = claimed;
-			return json(
-				{
-					id: job.id,
-					token,
-					model: job.model,
-					effort: job.effort,
-					systemPrompt: job.systemPrompt,
-					prompt: job.prompt,
-					// Tells the runner this app accepts tool ids and outcomes in its reports.
-					reportsToolOutcomes: true,
-					mcpUrl: new URL(
-						`/chat-runner/jobs/${encodeURIComponent(job.id)}/mcp`,
-						event.url.origin,
-					).href,
-				},
-				{ headers: NO_STORE },
-			);
-		}
-		if (Date.now() + limits.claimPollIntervalMs >= deadline) {
-			break;
-		}
-		await waitUnlessAborted(limits.claimPollIntervalMs, hungUp);
+	if (event.request.signal.aborted) {
+		return new Response(null, { status: 204 });
 	}
-	return new Response(null, { status: 204 });
+	const claimed = await claimChatRunnerJobUnlessConnectionClosed(limits);
+	if (claimed === null) {
+		return new Response(null, { status: 204 });
+	}
+	const { job, token } = claimed;
+	return json(
+		{
+			id: job.id,
+			token,
+			model: job.model,
+			effort: job.effort,
+			systemPrompt: job.systemPrompt,
+			prompt: job.prompt,
+			// Tells the runner this app accepts tool ids and outcomes in its reports.
+			reportsToolOutcomes: true,
+			mcpUrl: new URL(`/chat-runner/jobs/${encodeURIComponent(job.id)}/mcp`, event.url.origin)
+				.href,
+		},
+		{ headers: NO_STORE },
+	);
 }
 
 type RunnerReportEvent = v.InferOutput<typeof RunnerReportSchema>['events'][number];
