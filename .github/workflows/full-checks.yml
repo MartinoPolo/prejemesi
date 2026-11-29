@@ -5,7 +5,7 @@ name: Full checks
 # commit being deployed (issue #110); dispatch it manually to verify a release candidate
 # before merging the release PR:
 #   gh workflow run full-checks.yml --ref dev
-# Test results of every Playwright shard are always uploaded for the release-check skill.
+# Release-tier results are always uploaded for the release-check skill.
 
 on:
     workflow_call:
@@ -24,14 +24,16 @@ jobs:
             # Unit tests + Vitest browser-mode component and Storybook tests.
             - run: pnpm exec vitest run --coverage
 
-    playwright:
+    # Each tier keeps its own jobs and seeded database, so their fixtures never collide.
+    e2e:
         runs-on: ubuntu-24.04
-        timeout-minutes: 45
+        timeout-minutes: 35
         strategy:
             fail-fast: false
             matrix:
-                shard: [1, 2, 3]
-        services:
+                shard: [1, 2]
+        # Shared with the release job through YAML aliases.
+        services: &playwright-services
             postgres:
                 image: postgres:17
                 env:
@@ -40,10 +42,8 @@ jobs:
                     POSTGRES_DB: local
                 ports:
                     - 5432:5432
-                options: >-
-                    --health-cmd "pg_isready -U root -d local" --health-interval 5s --health-timeout 5s --health-retries 20
-
-        env:
+                options: --health-cmd "pg_isready -U root -d local" --health-interval 5s --health-timeout 5s --health-retries 20
+        env: &playwright-env
             DATABASE_URL: postgres://root:mysecretpassword@localhost:5432/local
             DEMO_TEST_ISOLATED_DATABASE: '1'
             # CI-only secret; production uses the Cloudflare-stored secret.
@@ -62,14 +62,34 @@ jobs:
               env:
                   DEMO_TEST_DATABASE_URL: postgres://root:mysecretpassword@localhost:5432/demo_verify
               run: pnpm exec vitest run --project server
-            # Both tiers share one invocation so each shard pays setup once. The virtual display
-            # serves specs that launch their own Chromium, such as the real-browser-zoom regression.
-            - run: xvfb-run --auto-servernum pnpm exec playwright test --project=chromium --project=release --shard=${{ matrix.shard }}/3
+            - run: xvfb-run --auto-servernum pnpm run test:e2e --shard=${{ matrix.shard }}/2
+            - uses: actions/upload-artifact@v4
+              if: failure()
+              with:
+                  name: playwright-report-shard-${{ matrix.shard }}
+                  path: test-results/
+                  retention-days: 7
+
+    release:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 35
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2, 3]
+        services: *playwright-services
+        env: *playwright-env
+        steps:
+            - uses: actions/checkout@v4
+            - uses: ./.github/actions/prepare-e2e
+            # Virtual display for specs that launch their own Chromium, such as the
+            # real-browser-zoom regression with its unpacked extension.
+            - run: xvfb-run --auto-servernum pnpm run test:release --shard=${{ matrix.shard }}/3
             # Always uploaded (including results.json): the release-check skill reads it.
             - uses: actions/upload-artifact@v4
               if: always()
               with:
-                  name: playwright-results-shard-${{ matrix.shard }}
+                  name: release-results-shard-${{ matrix.shard }}
                   path: test-results/
                   retention-days: 7
 
@@ -77,19 +97,24 @@ jobs:
     required:
         name: required
         if: ${{ always() }}
-        needs: [static_and_unit, playwright]
+        needs: [static_and_unit, e2e, release]
         runs-on: ubuntu-24.04
         steps:
             - name: Verify required checks
               env:
                   STATIC_AND_UNIT_RESULT: ${{ needs.static_and_unit.result }}
-                  PLAYWRIGHT_RESULT: ${{ needs.playwright.result }}
+                  E2E_RESULT: ${{ needs.e2e.result }}
+                  RELEASE_RESULT: ${{ needs.release.result }}
               run: |
                   if [ "$STATIC_AND_UNIT_RESULT" != "success" ]; then
                     echo "Static checks and unit tests ended with: $STATIC_AND_UNIT_RESULT"
                     exit 1
                   fi
-                  if [ "$PLAYWRIGHT_RESULT" != "success" ]; then
-                    echo "Playwright (CI and release tiers) ended with: $PLAYWRIGHT_RESULT"
+                  if [ "$E2E_RESULT" != "success" ]; then
+                    echo "CI-tier E2E checks ended with: $E2E_RESULT"
+                    exit 1
+                  fi
+                  if [ "$RELEASE_RESULT" != "success" ]; then
+                    echo "Release-tier E2E checks ended with: $RELEASE_RESULT"
                     exit 1
                   fi

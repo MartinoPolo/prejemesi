@@ -9,8 +9,10 @@ on:
         branches: [dev, production]
         types: [opened, synchronize, reopened, labeled]
 
+# A label event only drives the performance report; its own group keeps it from
+# cancelling the PR's checks run.
 concurrency:
-    group: ci-${{ github.event.pull_request.number }}
+    group: ci-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && 'labeled' || 'checks' }}
     cancel-in-progress: true
 
 jobs:

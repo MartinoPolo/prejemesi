@@ -26,7 +26,7 @@ The workflows are shaped to fit the 2,000 monthly Actions minutes of a private r
 
 - `dev` pushes run no checks; the merged PR already passed the lean gate, and the deploy re-verifies the exact commit.
 - The lean gate is one job, so it pays setup and rounding once.
-- The full suite runs both Playwright tiers in one invocation per shard, so each shard installs browsers and seeds once.
+- The full suite, the expensive part, runs once per release instead of on every PR and `dev` push.
 - `dev` pushes that touch only docs, tests, designs or CI-only workflows skip the staging deploy.
 
 Measure usage from the run and job timings (`gh api repos/MartinoPolo/prejemesi/actions/runs/<id>/jobs`) before adding jobs or triggers.
