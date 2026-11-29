@@ -572,7 +572,6 @@
 	/* Footer */
 	--footer-bg: var(--p-ink);
 	--footer-text: var(--tint);
-	--footer-hover: color-mix(in oklab, var(--footer-text) 15%, transparent);
 
 	/* Semantic sticker-depth recipes. Selection is mapped below for both the
 	   root palette and nested wishlist palette scopes. */
@@ -746,7 +745,6 @@
 	/* Footer (dark): a distinct band below the page */
 	--footer-bg: oklch(16% min(0.035, calc(var(--p-brand-chroma) * 0.25)) var(--p-brand-hue));
 	--footer-text: oklch(90% min(0.03, calc(var(--p-brand-chroma) * 0.2)) var(--p-brand-hue));
-	--footer-hover: color-mix(in oklab, var(--footer-text) 15%, transparent);
 
 	/* Hard shadows share the edge ink; Black stays black. */
 	--soft-shadow: color-mix(in oklab, var(--edge) 48%, transparent);

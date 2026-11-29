@@ -1,6 +1,5 @@
 <script lang="ts">
 	import LogoMark from '$lib/components/blocks/navbar/LogoMark.svelte';
-	import GithubBrandIcon from './GithubBrandIcon.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 </script>
 
@@ -25,28 +24,6 @@
 		<p class="footer-tagline">
 			{m.landing_footer_author()}
 		</p>
-		<nav
-			class="ml-auto flex flex-wrap items-center gap-3"
-			aria-label={m.landing_footer_nav_label()}
-		>
-			<a
-				href="https://github.com/MartinoPolo/prejemesi"
-				target="_blank"
-				rel="noreferrer"
-				class="footer-link"
-			>
-				<GithubBrandIcon class="size-4" />
-				{m.landing_footer_github()}
-			</a>
-			<a
-				href="https://github.com/MartinoPolo/prejemesi/issues"
-				target="_blank"
-				rel="noopener noreferrer"
-				class="footer-link"
-			>
-				{m.landing_footer_report()}
-			</a>
-		</nav>
 	</div>
 </footer>
 
@@ -72,36 +49,6 @@
 		font-size: 14.5px;
 		line-height: var(--leading-relaxed);
 		opacity: 0.85;
-	}
-
-	.footer-link {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		border: 2px solid var(--footer-text);
-		border-radius: var(--radius-btn);
-		color: #fff;
-		padding: 8px 14px;
-		font-size: 14.5px;
-		font-weight: var(--weight-semibold);
-		text-decoration: none;
-		transition:
-			background-color var(--duration-normal) var(--ease-standard),
-			transform var(--duration-normal) var(--ease-standard);
-	}
-
-	.footer-link:hover {
-		background: var(--footer-hover);
-	}
-
-	@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-		.footer-link:hover {
-			transform: translateY(-2px);
-		}
-	}
-
-	.footer-link:focus-visible {
-		outline-color: var(--footer-text);
 	}
 
 	.footer-doodle {
