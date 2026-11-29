@@ -20,6 +20,16 @@ describe('the chat runner script', () => {
 		});
 	});
 
+	it('asks for jobs often enough that a waiting job never finds an idle runner offline', async () => {
+		const runnerScript = (await import(/* @vite-ignore */ chatRunnerScriptUrl)) as {
+			RUNNER_TIMING: { idleClaimIntervalMs: number; claimTimeoutMs: number };
+		};
+		const { idleClaimIntervalMs, claimTimeoutMs } = runnerScript.RUNNER_TIMING;
+		expect(idleClaimIntervalMs + claimTimeoutMs).toBeLessThan(
+			CHAT_RUNNER_LIMITS.runnerOfflineMs,
+		);
+	});
+
 	it('reports web tool outcomes with the statuses and summary kinds the app reads', async () => {
 		const runnerScript = (await import(/* @vite-ignore */ chatRunnerScriptUrl)) as {
 			RUNNER_TOOL_STATUS: unknown;
