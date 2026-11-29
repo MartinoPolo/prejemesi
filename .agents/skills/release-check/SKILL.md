@@ -1,6 +1,6 @@
 ---
 name: release-check
-description: Report and fix release test tier failures (tests/release) on the dev → production release PR before a production release.
+description: Report and fix full-suite Playwright failures (release tier tests/release and CI tier tests/e2e) for a production release candidate.
 disable-model-invocation: true
 argument-hint: '[release PR number] [--local]'
 allowed-tools: Agent, Skill, Bash, Read, Grep, Glob, Write, Edit, AskUserQuestion
@@ -12,7 +12,7 @@ metadata:
 
 # Release Check
 
-Report the state of the release test tier, then drive every failure to a fix through `/mpx-execute`. This skill is a helper, not a gate: the required status is the CI `checks / required` job, which fails when the `release` job fails. `deploy-to-production` points here when the release tier is red.
+Report the state of the release test tier, then drive every failure to a fix through `/mpx-execute`. This skill is a helper, not a gate: the gate is the full suite (`.github/workflows/full-checks.yml`), which runs both Playwright tiers for the exact SHA of every production deploy and blocks the deploy when red. `deploy-to-production` points here when it is red.
 
 Read `docs/TESTING.md` ("Test tiers" and "Parallel work and browser ownership"), `.mpx/CONTEXT.md`, `.mpx/DECISIONS.md`, and `tests/release/interaction/inventory.ts` before classifying failures.
 
@@ -28,9 +28,9 @@ For an existing worktree, start a new agent tab instead: `orca terminal create -
 
 ## 1. Resolve the Target
 
-- With a PR number, use that PR; require base `production` and head `dev`.
-- Otherwise find the open release PR: `gh pr list --base production --head dev --state open --json number,headRefOid,url`.
-- With no release PR, target the `origin/dev` head SHA and run locally (step 2b).
+- With a PR number, use that PR; require base `production` and head `dev`, and target its head SHA.
+- With a failed `Deploy (production)` run, target its SHA and read that run's `verify` results.
+- Otherwise target the `origin/dev` head SHA.
 
 Record the head SHA; every result must belong to exactly that SHA.
 
@@ -40,10 +40,10 @@ Use a scratch directory `$MPX_TEMP/prejemesi.release-check/<sha7>-<run-id or loc
 
 ### 2a. From CI (default)
 
-1. Find the latest `CI` run for the head SHA: `gh pr checks <pr>` and `gh run list --workflow ci.yml --commit <sha> --json databaseId,status,conclusion,event,createdAt`.
+1. Find the latest full-suite run for the head SHA: `gh run list --workflow full-checks.yml --commit <sha> --json databaseId,status,conclusion,event,createdAt`, or the `Deploy (production)` run (`--workflow deploy.yml`) whose `verify` jobs ran it. Without one, dispatch it on `dev` (`gh workflow run full-checks.yml --ref dev`) and use the new run only if its head SHA is the target.
 2. If it is queued or running, poll `gh run view <id> --json status,conclusion,jobs` every few minutes for at most 60 minutes. A timeout is a failed check, not a pass; report it.
-3. Download all shards: `gh run download <id> --pattern 'release-results-shard-*' --dir <scratch>`. Each shard has its own `test-results/results.json`; the union of all shards is the full result.
-4. If the run has no release artifacts (job skipped, cancelled, or failed before tests), report the job state and its log tail, then fall back to a local run.
+3. Download all shards: `gh run download <id> --pattern 'playwright-results-shard-*' --dir <scratch>`. Each shard has its own `test-results/results.json` covering both tiers; the union of all shards is the full result.
+4. If the run has no Playwright artifacts (job skipped, cancelled, or failed before tests), report the job state and its log tail, then fall back to a local run.
 
 ### 2b. Locally (no CI run, or `--local`)
 
@@ -75,7 +75,7 @@ Verdict: ❌ blocked — <n> failures to fix, <m> flaky to stabilize
 - One row per category tag present, plus one per untagged spec file. Counts are passed/total; flaky tests count as passed.
 - ✅ all pass, ❌ at least one real failure, ⚠️ only flaky. Additional causes in one row go on indented continuation lines.
 - `→ #<issue>` names the matching open `release-check` issue; before it exists, write `→ new`.
-- Duration is the release job wall time for CI, or the local run's `stats.duration`.
+- Duration is the Playwright jobs' wall time for CI, or the local run's `stats.duration`.
 - Verdict: `✅ ready` only when nothing failed and nothing is flaky; otherwise `❌ blocked` with both counts.
 
 Then, per cause group: the cause, evidence (test ids as `file:line › title`, the first error line, `error.location`, artifact or trace path in the scratch directory or the run URL), and what should be fixed.
@@ -83,7 +83,7 @@ Then, per cause group: the cause, evidence (test ids as `file:line › title`, t
 ## 5. Fix
 
 1. Ensure the label exists: `gh label create release-check --description "Release test tier failure" --color D93F0B` (ignore "already exists").
-2. For each cause group, reuse an open `release-check` issue for the same cause (`gh issue list --label release-check --state open`) and comment the new evidence (`gh issue comment --attach <screenshot>`); otherwise create one through `/mpx-issue-create` with label `release-check`. The body carries the evidence with the failure screenshot attached, failing test ids, the requirement source (DECISIONS.md entry, issue, or inventory capability), and the acceptance: the listed tests pass under `--repeat-each 3 --retries 0` locally and in the CI release job. Flaky tests get issues the same way; the fix is stabilization, never retries or skips.
+2. For each cause group, reuse an open `release-check` issue for the same cause (`gh issue list --label release-check --state open`) and comment the new evidence (`gh issue comment --attach <screenshot>`); otherwise create one through `/mpx-issue-create` with label `release-check`. The body carries the evidence with the failure screenshot attached, failing test ids, the requirement source (DECISIONS.md entry, issue, or inventory capability), and the acceptance: the listed tests pass under `--repeat-each 3 --retries 0` locally and in the CI full suite. Flaky tests get issues the same way; the fix is stabilization, never retries or skips.
 3. Process issues in batches of at most five. For each issue in a batch, create its worktree (`orca worktree create --repo path:<repo-root> --name release-check-<n> --base-branch origin/dev`, or `git worktree add` without Orca), then start one background sub-agent per issue in parallel that works only in that worktree and runs `/mpx-execute #<n>`. Never write an implementation brief; pass only the worktree path, the issue number, and these constraints:
     - Auto-merge to `dev` is allowed; never merge the release PR or touch `production`.
     - Change a test only when the requirement says the test is wrong; never adapt a test to the implementation, loosen an assertion, skip, or delete it.
@@ -93,7 +93,7 @@ Then, per cause group: the cause, evidence (test ids as `file:line › title`, t
 
 ## 6. Re-verify
 
-After a batch merges to `dev`, the release PR head moves and CI reruns. Resolve the new head SHA, repeat steps 2–4, and close nothing manually: issues close through their merged PRs. Start the next batch with the remaining and newly found causes. Do not re-dispatch an issue whose agent already failed in this session unless new evidence changes the cause.
+After a batch merges to `dev`, dispatch the full suite on the new `dev` head (`gh workflow run full-checks.yml --ref dev`), repeat steps 2–4 for that SHA, and close nothing manually: issues close through their merged PRs. Start the next batch with the remaining and newly found causes. Do not re-dispatch an issue whose agent already failed in this session unless new evidence changes the cause.
 
 Stop when the verdict is ✅ ready, or when only open issues already attempted remain. End with the final report and the list of open `release-check` issues with their URLs and blockers.
 

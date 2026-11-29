@@ -39,8 +39,8 @@ gh api -X PUT repos/{owner}/{repo}/pulls/{pr}/update-branch
 ```
 
 4. Wait for checks on the final head SHA, then repeat qualification if syncing changed the tree.
-5. Require the PR to be mergeable and `checks / required` green for that exact head SHA. On production PRs it includes the release test tier.
-6. If the release tier fails, run the `/release-check` project skill, optionally in a separate Orca session for visibility. It reports the failures and fixes them in batches; continue once the release PR is green again.
+5. Require the PR to be mergeable and the lean `checks / required` gate green for that exact head SHA. Browser-mode Vitest and both Playwright tiers run in the deploy's `verify` job; if a `full-checks.yml` run already exists for this SHA, it must be green.
+6. If a full-suite run is red, run the `/release-check` project skill, optionally in a separate Orca session for visibility. It reports the failures and fixes them in batches; continue once the full suite is green again.
 7. Present the PR, final head SHA, user-visible scope, migration-file delta, configuration changes, and rollback target. Obtain explicit confirmation before merging unless the user already authorized this exact release scope. Provision authorized missing settings first and recheck their names.
 
 ## 3. Merge and Watch the Deployment
@@ -55,7 +55,7 @@ gh workflow run deploy.yml --ref production
 
 Then watch the `Deploy (production)` run for the exact production SHA:
 
-1. `verify` and `migration-review` must succeed.
+1. `verify` (the full suite) and `migration-review` must succeed. A red `verify` leaves the previous Worker serving: run `/release-check` against that deploy run, fix on `dev`, and release again.
 2. In `deploy`, the migration step reports the ledger state in the step summary: EXACT (nothing to apply) or the applied PENDING tags followed by EXACT. `Require EXACT production migration history` must pass before `wrangler deploy` runs.
 3. A missing secret, DRIFT, or a non-EXACT result fails the job before `wrangler deploy`, so the previous Worker keeps serving. Stop and report; DRIFT needs an explicit forward recovery plan. `pnpm db:verify:prod` with a local `.env.production` is the read-only diagnostic.
 

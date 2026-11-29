@@ -1,6 +1,6 @@
 # Staging
 
-https://staging.prejemesi.cz runs the current `dev` branch so a release can be exercised before it reaches production. `.github/workflows/deploy-staging.yml` deploys every `dev` push: it applies pending migrations to the staging database, builds, and runs `wrangler deploy --env staging`.
+https://staging.prejemesi.cz runs the current `dev` branch so a release can be exercised before it reaches production. `.github/workflows/deploy-staging.yml` deploys every `dev` push that can change the Worker (docs-, tests- and CI-only pushes skip it): it applies pending migrations to the staging database, builds, and runs `wrangler deploy --env staging`.
 
 ## What differs from production
 

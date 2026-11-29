@@ -128,7 +128,7 @@ On Windows, use `pnpm.cmd` instead of `pnpm`.
 | --------------------------- | ------------------------------------------------------------ |
 | `pnpm run test`             | Unit tests with Vitest                                       |
 | `pnpm run test:scripts`     | Node tests for project scripts                               |
-| `pnpm run test:e2e`         | CI-tier Playwright E2E suite (required on every PR)          |
+| `pnpm run test:e2e`         | CI-tier Playwright E2E suite (gates production deploys)      |
 | `pnpm run test:release`     | Release-tier Playwright suite (required on `production` PRs) |
 | `pnpm run test:e2e:changed` | E2E tests of both tiers changed or affected relative to dev  |
 
@@ -252,4 +252,4 @@ Each domain module exposes a small public API via `index.ts`. Client–server co
 
 Built with `@sveltejs/adapter-cloudflare` for **Cloudflare Workers**, backed by **Neon Postgres** (via Hyperdrive), **R2** for image storage, and **Resend** for email – all on free tiers. Configuration is in `wrangler.jsonc`; add Cloudflare bindings (KV, D1, R2) in `src/app.d.ts` under `App.Platform`.
 
-`.github/workflows/checks.yml` defines the full check suite, unit tests with coverage, and Playwright E2E. `.github/workflows/ci.yml` invokes it for pull requests and pushes to `dev`; `.github/workflows/deploy.yml` invokes it for production deployments. Connect the repo to Cloudflare Pages/Workers for automatic deploys and PR preview environments.
+`.github/workflows/ci.yml` runs the lean gate `checks.yml` (static checks and Node unit tests) on pull requests; `.github/workflows/deploy.yml` runs the full suite `full-checks.yml` (every Vitest project with coverage and both Playwright tiers) for each production deployment. The CI budget is described in `docs/DEPLOYMENT.md#ci-budget`.

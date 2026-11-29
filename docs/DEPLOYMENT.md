@@ -6,7 +6,7 @@ How a commit reaches the production Worker, and how schema changes ship safely (
 
 Merging the `dev` → `production` release PR is the approval: there is no manual environment approval. The push to `production` (or a manual **Deploy (production)** dispatch) triggers `.github/workflows/deploy.yml`:
 
-1. **verify** — re-runs the reusable check suite (`.github/workflows/checks.yml`) for the exact commit being deployed: formatting, oxlint, stylelint, fallow, svelte-check, eslint, migration safety, unit + browser-mode vitest, and Playwright against a Postgres service. A commit with any failing check never reaches the deploy job.
+1. **verify** — runs the full suite (`.github/workflows/full-checks.yml`) for the exact commit being deployed: formatting, oxlint, stylelint, fallow, svelte-check, eslint, migration safety, every Vitest project with coverage, and both Playwright tiers against a Postgres service. A commit with any failing check never reaches the deploy job, and the previous Worker keeps serving.
 2. **migration-review** — validates the complete committed migration journal and SQL files and lists migration files added by the push in the step summary.
 3. **deploy** — builds with Sentry source maps, applies pending migrations to the production database, requires **EXACT**, then runs `wrangler deploy`. A missing `PRODUCTION_DATABASE_URL` secret, DRIFT, or any result other than EXACT fails the job before `wrangler deploy`, so the previous Worker version keeps serving.
 
@@ -14,7 +14,22 @@ The deployed commit is recorded three ways: in the environment's deployment hist
 
 ### Merge gates
 
-Pull requests targeting `dev` (and `dev` pushes) run the reusable checks through `ci.yml`. Branch protection on both `dev` and `production` requires the stable `checks / required` aggregator, which fails if any check it covers fails. On release PRs (`dev` → `production`) it also covers the release test tier (`docs/TESTING.md#test-tiers`), so a green release PR has passed every test tier.
+Pull requests targeting `dev` or `production` run the lean gate `.github/workflows/checks.yml` through `ci.yml`: one `checks / required` job with the static suite and Node unit tests. Branch protection on both branches requires that context. Browser-mode Vitest and both Playwright tiers run only in the full suite: at the production deploy, and on demand to verify a release candidate before merging the release PR:
+
+```bash
+gh workflow run full-checks.yml --ref dev
+```
+
+### CI budget
+
+The workflows are shaped to fit the 2,000 monthly Actions minutes of a private repository on a free account, which bills every job rounded up to whole minutes:
+
+- `dev` pushes run no checks; the merged PR already passed the lean gate, and the deploy re-verifies the exact commit.
+- The lean gate is one job, so it pays setup and rounding once.
+- The full suite runs both Playwright tiers in one invocation per shard, so each shard installs browsers and seeds once.
+- `dev` pushes that touch only docs, tests, designs or CI-only workflows skip the staging deploy.
+
+Measure usage from the run and job timings (`gh api repos/MartinoPolo/prejemesi/actions/runs/<id>/jobs`) before adding jobs or triggers.
 
 If the reusable workflow's caller or aggregator job name changes, update the branch protection status check on both `dev` and `production` at the same time.
 
