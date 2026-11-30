@@ -36,8 +36,13 @@ import {
 	loadSharedGiftSiblings,
 	lockLinkedCopies,
 	lockedLinkedEditRules,
+	liveMembers,
+	sharedGiftRecipientUserIds,
 	shouldAppendDescription,
+	siblingsOfSameRecipient,
+	type LinkGroupMember,
 } from './gift_link_group.js';
+import { loadReservedGiftIds } from './wishlist_kind_rules.js';
 
 /**
  * Resolves the actor's management of an active gift's wishlist, then locks the gift: wishlist
@@ -238,8 +243,36 @@ export const markGiftReceivedOperation = defineOperation({
 });
 
 /**
+ * A shared gift's row (issue #737) unlinks only while its recipient keeps another row in the group
+ * and nobody reserved this row, so no recipient loses the gift and no reservation leaves the group;
+ * reservations on other rows do not block. A recipient of the gift sees no reservations, so they
+ * are always told only to ask a správce: any block that depended on a reservation would reveal it.
+ */
+async function assertSharedGiftRowMayUnlink(
+	context: Pick<MutationOperationContext, 'transaction' | 'actor'>,
+	giftRow: GiftRow,
+	ownWishlist: ManagedWishlist['wishlistRow'],
+	sharedGiftSiblings: readonly LinkGroupMember[],
+): Promise<void> {
+	if (siblingsOfSameRecipient(ownWishlist, liveMembers(sharedGiftSiblings)).length === 0) {
+		error(400, SERVER_ERROR.SHARED_GIFT_CANNOT_UNLINK);
+	}
+	const actorReceivesGift = sharedGiftRecipientUserIds([
+		ownWishlist,
+		...sharedGiftSiblings.map((member) => member.wishlist),
+	]).has(context.actor.userId);
+	if (actorReceivesGift) {
+		error(400, SERVER_ERROR.SHARED_GIFT_UNLINK_ASK_MANAGER);
+	}
+	if ((await loadReservedGiftIds(context.transaction, [giftRow.id])).size > 0) {
+		error(400, SERVER_ERROR.SHARED_GIFT_UNLINK_RESERVED);
+	}
+}
+
+/**
  * Stops a gift syncing with its linked copies on other wishlists (issue #742): the recipient or any
- * správce of its wishlist may, like editing it. It keeps its own reservations and received state.
+ * správce of its wishlist may, like editing it. It keeps its own reservations and received state;
+ * a shared gift's row unlinks only as {@link assertSharedGiftRowMayUnlink} allows.
  */
 export const unlinkGiftOperation = defineOperation({
 	name: 'unlinkGift',
@@ -251,9 +284,14 @@ export const unlinkGiftOperation = defineOperation({
 		if (giftRow.linkGroupId === null) {
 			error(400, SERVER_ERROR.GIFT_NOT_LINKED);
 		}
-		// A shared gift's row stays one gift with the others until it is removed from its list.
-		if ((await loadSharedGiftSiblings(context.transaction, giftRow)).length > 0) {
-			error(400, SERVER_ERROR.SHARED_GIFT_CANNOT_UNLINK);
+		const sharedGiftSiblings = await loadSharedGiftSiblings(context.transaction, giftRow);
+		if (sharedGiftSiblings.length > 0) {
+			await assertSharedGiftRowMayUnlink(
+				context,
+				giftRow,
+				managedWishlist.wishlistRow,
+				sharedGiftSiblings,
+			);
 		}
 		await leaveLinkGroup(context.transaction, giftRow);
 		return {

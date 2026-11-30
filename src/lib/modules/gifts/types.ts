@@ -98,6 +98,11 @@ export interface LinkedGiftCopy {
  * a viewer who manages that wishlist, and so may open it, learns which list it is.
  */
 export interface SharedGiftMember {
+	/**
+	 * Opaque and equal for every member of one recipient within the gift; a manager gets a member
+	 * per managed list, so one recipient can appear several times.
+	 */
+	recipientKey: string;
 	recipientDisplayName: string;
 	/** The linked recipient's account image; null for a recipient without an account. */
 	recipientImage: string | null;
@@ -137,11 +142,14 @@ export interface GiftBase {
 	categoryIds: string[];
 	/** The categories of {@link categoryIds}, in the same order. */
 	categories: PublicGiftCategory[];
-	/** The other live copies linked to this gift; always empty for visitors and shared gifts. */
+	/** The other live copies linked to this gift on its recipient's lists; empty for visitors. */
 	linkedCopies: LinkedGiftCopy[];
-	/** The gift's link group kind as the viewer may learn it; null for visitors of linked copies. */
+	/**
+	 * Shared when the gift's link group spans recipients, else linked when the viewer sees linked
+	 * copies, else null; derived from the group's wishlists, never from its stored kind.
+	 */
 	linkGroupKind: GiftLinkGroupKind | null;
-	/** The other wishlists of a shared gift; empty unless the gift is shared. */
+	/** The shared gift's wishlists of other recipients; empty unless the gift is shared. */
 	sharedWith: SharedGiftMember[];
 }
 

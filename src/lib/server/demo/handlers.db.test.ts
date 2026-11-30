@@ -828,7 +828,11 @@ describe.skipIf(isolatedDatabaseUrl === null)(
 					name: 'getBulkCopyDestinations',
 					method: 'GET',
 					status: 404,
-					run: (target) => getBulkCopyDestinations(target.wishlistId),
+					run: (target) =>
+						getBulkCopyDestinations({
+							sourceWishlistId: target.wishlistId,
+							giftIds: [target.giftId],
+						}),
 				},
 				{
 					name: 'toggleLike',

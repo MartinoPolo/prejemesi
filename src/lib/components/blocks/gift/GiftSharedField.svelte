@@ -8,7 +8,6 @@
 	import { toastError, toastSuccess } from '$lib/components/base/toast/index.js';
 	import { ConfirmDialog } from '$lib/components/derived/confirm-dialog/index.js';
 	import { translateServerError } from '$lib/modules/errors/translate_server_error.js';
-	import { GIFT_LINK_GROUP_KIND } from '$lib/modules/gifts/gift_link_group_kind.js';
 	import {
 		deleteGift,
 		getGiftShareDestinations,
@@ -43,9 +42,6 @@
 	let removalOpen = $state(false);
 
 	const thisListRecipient = $derived(listRecipient());
-	const linkedToCopies = $derived(
-		gift.linkedCopies.length > 0 || gift.linkGroupKind === GIFT_LINK_GROUP_KIND.linkedCopies,
-	);
 	const visible = $derived(
 		gift.sharedWith.length > 0 || destinations.length > 0 || loadFailure !== null,
 	);
@@ -135,7 +131,7 @@
 		<GiftShareListRow
 			checkboxId="{fieldId}-member-{index}"
 			checked
-			disabled={!removable || linkedToCopies}
+			disabled={!removable}
 			locked={!removable}
 			recipientName={member.recipientDisplayName}
 			recipientImage={member.recipientImage}
@@ -148,7 +144,7 @@
 		<GiftShareListRow
 			checkboxId="{fieldId}-destination-{destination.id}"
 			checked={pendingWishlistId === destination.id}
-			disabled={linkedToCopies || pendingWishlistId !== null}
+			disabled={pendingWishlistId !== null}
 			recipientName={destination.recipientDisplayName}
 			recipientImage={destination.recipientImage}
 			wishlistTitle={destination.title}
@@ -184,12 +180,8 @@
 				</div>
 			</Alert.Root>
 		{/if}
-		{#if linkedToCopies}
-			<HelpText>{m.gift_shared_field_linked_copy()}</HelpText>
-		{:else}
-			<HelpText>{m.gift_shared_field_help()}</HelpText>
-			<HelpText>{m.gift_shared_field_quantity_help()}</HelpText>
-		{/if}
+		<HelpText>{m.gift_shared_field_help()}</HelpText>
+		<HelpText>{m.gift_shared_field_quantity_help()}</HelpText>
 	</section>
 {/if}
 

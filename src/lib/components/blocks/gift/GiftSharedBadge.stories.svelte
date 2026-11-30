@@ -15,6 +15,7 @@
 	}
 
 	const ANICKA: SharedGiftMember = {
+		recipientKey: 'recipient-0',
 		recipientDisplayName: 'Anička',
 		recipientImage: null,
 		giftId: 'gift-anicka',
@@ -25,6 +26,7 @@
 
 	// A visitor sees who else wishes for the gift, never which list it is on.
 	const PETR: SharedGiftMember = {
+		recipientKey: 'recipient-1',
 		recipientDisplayName: 'Petr',
 		recipientImage: null,
 		giftId: null,
@@ -33,7 +35,11 @@
 		wishlistTitle: null,
 	};
 
-	const EVA: SharedGiftMember = { ...PETR, recipientDisplayName: 'Eva' };
+	const EVA: SharedGiftMember = {
+		...PETR,
+		recipientKey: 'recipient-2',
+		recipientDisplayName: 'Eva',
+	};
 
 	function sharedGift(sharedWith: SharedGiftMember[], quantity: number): GiftForVisitor {
 		return {

@@ -3,7 +3,7 @@
 	import { badgeVariants } from '$lib/components/base/badge/index.js';
 	import Avatar from '$lib/components/derived/avatar/Avatar.svelte';
 	import { interactiveChipClass } from '$lib/components/derived/overflow-chips/index.js';
-	import { showsAsSharedGift } from '$lib/modules/gifts/shared_gift.js';
+	import { sharedGiftRecipients, showsAsSharedGift } from '$lib/modules/gifts/shared_gift.js';
 	import { sharedGiftBadgeNames } from '$lib/modules/gifts/shared_gift_copy.js';
 	import type { GiftByRole } from '$lib/modules/gifts/types.js';
 	import type { WishlistRole } from '$lib/modules/wishlists/types.js';
@@ -28,8 +28,9 @@
 
 	let { gift, role, compact = false, interactive = true, class: className }: Props = $props();
 
-	const otherNames = $derived(gift.sharedWith.map((member) => member.recipientDisplayName));
-	const shownMembers = $derived(gift.sharedWith.slice(0, compact ? 3 : 2));
+	const otherRecipients = $derived(sharedGiftRecipients(gift));
+	const otherNames = $derived(otherRecipients.map((member) => member.recipientDisplayName));
+	const shownMembers = $derived(otherRecipients.slice(0, compact ? 3 : 2));
 	const firstName = $derived(otherNames[0] ?? '');
 	const remainingCount = $derived(
 		Math.max(0, otherNames.length - (compact ? shownMembers.length : 1)),

@@ -12,13 +12,13 @@ import {
 import { keyShareLockViewedWishlistRow } from './wishlist_management.js';
 import {
 	assertNotSharedGiftRecipient,
-	loadSharedGiftSiblings,
-	sharedGiftRowIds,
+	linkGroupRowIds,
+	loadLinkedSiblings,
 } from './gift_link_group.js';
 
 /**
  * Archived lists are read-only, and no recipient of a gift likes it (správci may). Returns the
- * gifts whose likes count as one: a shared gift's rows (issue #737), otherwise the gift alone.
+ * gifts whose likes count as one: every row of its link group, otherwise the gift alone.
  */
 async function requireLikeableGift(
 	context: MutationOperationContext,
@@ -42,18 +42,18 @@ async function requireLikeableGift(
 	if (wishlistRow.recipientUserId === context.actor.userId) {
 		error(403, SERVER_ERROR.RECIPIENT_CANNOT_LIKE_OWN_GIFTS);
 	}
-	const sharedSiblings = await loadSharedGiftSiblings(context.transaction, giftRow);
+	const siblings = await loadLinkedSiblings(context.transaction, giftRow);
 	assertNotSharedGiftRecipient(
-		sharedSiblings,
+		siblings,
 		context.actor.userId,
 		SERVER_ERROR.RECIPIENT_CANNOT_LIKE_OWN_GIFTS,
 	);
-	return sharedGiftRowIds(giftId, sharedSiblings);
+	return linkGroupRowIds(giftId, siblings);
 }
 
 /**
- * Likes are the actor's own interest, so agents never toggle them. A like of any row of a shared
- * gift likes the whole gift: unliking it from any list removes it everywhere.
+ * Likes are the actor's own interest, so agents never toggle them. A like of any row of a linked or
+ * shared gift likes the whole gift: unliking it from any list removes it everywhere.
  */
 export const toggleGiftLikeOperation = defineOperation({
 	name: 'toggleGiftLike',

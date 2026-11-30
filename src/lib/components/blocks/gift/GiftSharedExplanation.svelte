@@ -5,7 +5,10 @@
 	import { resolve } from '$app/paths';
 	import Avatar from '$lib/components/derived/avatar/Avatar.svelte';
 	import { localizeInternalHref } from '$lib/i18n/locale.js';
-	import { giftCarriesReservationState } from '$lib/modules/gifts/shared_gift.js';
+	import {
+		giftCarriesReservationState,
+		sharedGiftRecipients,
+	} from '$lib/modules/gifts/shared_gift.js';
 	import {
 		SHARED_GIFT_AUDIENCE,
 		sharedGiftAudience,
@@ -29,15 +32,16 @@
 
 	const audience = $derived(sharedGiftAudience(gift, role));
 	const thisListRecipient = $derived(listRecipient());
+	const otherRecipients = $derived(sharedGiftRecipients(gift));
 	const participants = $derived([
 		...(thisListRecipient === null ? [] : [{ ...thisListRecipient, thisList: true }]),
-		...gift.sharedWith.map((member) => ({
+		...otherRecipients.map((member) => ({
 			name: member.recipientDisplayName,
 			image: member.recipientImage,
 			thisList: false,
 		})),
 	]);
-	const otherNames = $derived(gift.sharedWith.map((member) => member.recipientDisplayName));
+	const otherNames = $derived(otherRecipients.map((member) => member.recipientDisplayName));
 	const participantNames = $derived(participants.map((participant) => participant.name));
 	const explanation = $derived(sharedGiftExplanationText(audience, participantNames, otherNames));
 	const quantityText = $derived(

@@ -23,6 +23,7 @@ import {
 	type GiftLinkGroupKind,
 } from '$lib/modules/gifts/gift_link_group_kind.js';
 import { WISHLIST_ROLES, type WishlistRole } from '$lib/modules/wishlists/types.js';
+import { MAX_BULK_COPY_GIFTS } from '$lib/modules/gifts/gift_bulk_copy.js';
 import { OPERATION_EXPOSURE, OPERATION_KIND, defineOperation } from './operation.js';
 import { giftImagesColumn } from './gift_gallery.js';
 import {
@@ -33,15 +34,18 @@ import {
 } from './wishlist_management.js';
 import { requireOperationActor, type OperationActor } from './actor.js';
 import {
+	copyLinkRefusal,
 	isSharedAcrossRecipients,
-	sharedGiftRowIds,
+	liveMembers,
+	linkGroupRowIds,
 	listedLinkedCopies,
 	listedSharedGiftMembers,
 	loadLinkedSiblingsOnWishlist,
 	sharedGiftRecipientUserIds,
+	siblingsOfSameRecipient,
 	loadViewerManagedWishlistIds,
-	wishlistsShareRecipient,
 	type LinkGroupMember,
+	type RecipientIdentity,
 } from './gift_link_group.js';
 
 type ReadDatabase = ReturnType<typeof getDb>;
@@ -103,21 +107,29 @@ function toRecipientGift(row: GiftReadRow, groupView: GiftGroupView): GiftForRec
 /**
  * Only the recipient and správci learn where else a linked copy is listed; visitors never do. A
  * shared gift tells everyone whose gift it also is (issue #737), and its lists to their managers.
+ * One group can hold both: the rows of this list's recipient are its linked copies, the others
+ * make it shared.
  */
 function readableGroupView(
 	role: WishlistRole,
+	ownWishlist: RecipientIdentity,
 	siblings: readonly LinkGroupMember[],
 	managedWishlistIds: ReadonlySet<string>,
 ): GiftGroupView {
+	const linkedCopies =
+		role === WISHLIST_ROLES.visitor
+			? []
+			: listedLinkedCopies(
+					siblingsOfSameRecipient(ownWishlist, siblings),
+					managedWishlistIds,
+				);
 	if (isSharedAcrossRecipients(siblings)) {
 		return {
-			linkedCopies: [],
+			linkedCopies,
 			linkGroupKind: GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
-			sharedWith: listedSharedGiftMembers(siblings, managedWishlistIds),
+			sharedWith: listedSharedGiftMembers(ownWishlist, siblings, managedWishlistIds),
 		};
 	}
-	const linkedCopies =
-		role === WISHLIST_ROLES.visitor ? [] : listedLinkedCopies(siblings, managedWishlistIds);
 	return {
 		linkedCopies,
 		linkGroupKind: linkedCopies.length > 0 ? GIFT_LINK_GROUP_KIND.linkedCopies : null,
@@ -192,13 +204,13 @@ async function loadLikerIds(
 	return likerIdsByGiftId;
 }
 
-/** Likes stay per linked copy; a shared gift counts each liker of any of its rows once. */
+/** A gift counts each liker of any row of its link group once. */
 function countLikes(
 	giftId: string,
 	siblings: readonly LinkGroupMember[],
 	likerIdsByGiftId: ReadonlyMap<string, ReadonlySet<string>>,
 ): number {
-	const likerIds = sharedGiftRowIds(giftId, siblings).flatMap((likedGiftId) => [
+	const likerIds = linkGroupRowIds(giftId, siblings).flatMap((likedGiftId) => [
 		...(likerIdsByGiftId.get(likedGiftId) ?? []),
 	]);
 	return new Set(likerIds).size;
@@ -311,6 +323,7 @@ function groupRowsWithVisibleReservations(
 
 interface VisitorGiftReadings {
 	role: WishlistRole;
+	wishlistRow: RecipientIdentity;
 	linkedSiblingsByGiftId: Map<string, LinkGroupMember[]>;
 	/** Wishlists of linked copies the viewer manages. */
 	managedLinkedWishlistIds: ReadonlySet<string>;
@@ -359,7 +372,12 @@ function toVisitorGift(row: GiftReadRow, readings: VisitorGiftReadings): GiftFor
 	return {
 		...toRecipientGift(
 			row,
-			readableGroupView(readings.role, siblings, readings.managedLinkedWishlistIds),
+			readableGroupView(
+				readings.role,
+				readings.wishlistRow,
+				siblings,
+				readings.managedLinkedWishlistIds,
+			),
 		),
 		likeCount: countLikes(row.id, siblings, readings.likerIdsByGiftId),
 		reservedCount,
@@ -409,6 +427,7 @@ export const readWishlistGiftsOperation = defineOperation({
 		const groupViewOf = (row: GiftReadRow) =>
 			readableGroupView(
 				role,
+				wishlistRow,
 				linkedSiblingsByGiftId.get(row.id) ?? [],
 				managedLinkedWishlistIds,
 			);
@@ -446,6 +465,7 @@ export const readWishlistGiftsOperation = defineOperation({
 		]);
 		const readings: VisitorGiftReadings = {
 			role,
+			wishlistRow,
 			linkedSiblingsByGiftId,
 			managedLinkedWishlistIds,
 			countedLinkedCopiesByGiftId,
@@ -464,15 +484,21 @@ export const readWishlistGiftsOperation = defineOperation({
 });
 
 /**
- * Eligible non-archived copy destinations managed by the actor; `linkable` marks the ones of the
- * source's recipient, whose copies stay linked with their sources.
+ * Eligible non-archived copy destinations managed by the actor; `linkable` marks the ones a copy of
+ * at least one selected gift links to, as the copy decides it, else the ones of the source's
+ * recipient when no gift is given.
  */
 export const readBulkCopyDestinationsOperation = defineOperation({
 	name: 'readBulkCopyDestinations',
 	kind: OPERATION_KIND.read,
 	exposure: OPERATION_EXPOSURE.agent,
-	input: v.strictObject({ sourceWishlistId: v.string() }),
-	async run(context, { sourceWishlistId }) {
+	input: v.strictObject({
+		sourceWishlistId: v.string(),
+		giftIds: v.optional(
+			v.pipe(v.array(v.string()), v.minLength(1), v.maxLength(MAX_BULK_COPY_GIFTS)),
+		),
+	}),
+	async run(context, { sourceWishlistId, giftIds = [] }) {
 		const actor = requireOperationActor(context.actor);
 		const database = getDb();
 		const { wishlistRow: sourceWishlistRow } = await requireWishlistManagement(
@@ -484,13 +510,35 @@ export const readBulkCopyDestinationsOperation = defineOperation({
 		const destinations = (await loadManagedOpenWishlists(database, actor.userId)).filter(
 			(destination) => destination.id !== sourceWishlistId,
 		);
+		const siblingsByGiftId =
+			giftIds.length === 0
+				? new Map<string, LinkGroupMember[]>()
+				: await loadLinkedSiblingsOnWishlist(database, sourceWishlistId);
+		// Without a selection, a gift with no other rows stands in: the source's recipient decides.
+		const selectedGiftsLiveSiblings: LinkGroupMember[][] =
+			giftIds.length === 0
+				? [[]]
+				: giftIds.map((giftId) => liveMembers(siblingsByGiftId.get(giftId) ?? []));
+		const managedWishlistIds = await loadViewerManagedWishlistIds(
+			database,
+			actor.userId,
+			selectedGiftsLiveSiblings.flat(),
+		);
 		return destinations.map((destination) => ({
 			id: destination.id,
 			title: destination.title,
 			status: destination.status,
 			kind: destination.kind,
 			recipientDisplayName: destination.recipientDisplayName,
-			linkable: wishlistsShareRecipient(sourceWishlistRow, destination),
+			linkable: selectedGiftsLiveSiblings.some(
+				(liveSiblings) =>
+					copyLinkRefusal(
+						sourceWishlistRow,
+						liveSiblings,
+						destination,
+						managedWishlistIds,
+					) === null,
+			),
 		}));
 	},
 });

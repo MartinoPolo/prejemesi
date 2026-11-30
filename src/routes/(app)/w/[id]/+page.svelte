@@ -1357,7 +1357,10 @@
 		bulkCopyLinksCopies = true;
 		bulkCopyCreatedDestination = null;
 		try {
-			bulkCopyDestinations = await getBulkCopyDestinations(wishlist.id);
+			bulkCopyDestinations = await getBulkCopyDestinations({
+				sourceWishlistId: wishlist.id,
+				giftIds: [...selectionSnapshot.selectedIds],
+			});
 			bulkCopyDestinationId = bulkCopyDestinations[0]?.id ?? NEW_WISHLIST_DESTINATION;
 		} catch (thrown) {
 			bulkCopyDestinations = [];
@@ -1423,15 +1426,13 @@
 	}
 
 	/**
-	 * A list created by this flow has a recipient the dialog never saw, so the server links its
-	 * copies only when the recipient matches; an explicit `true` would fail the copy otherwise.
+	 * Linking is left to the server, which links each copy whose gift can link to the destination:
+	 * a selection may mix gifts that can and cannot, and a list created by this flow has a
+	 * recipient the dialog never saw. An explicit `true` would fail the whole copy instead.
 	 */
 	function bulkCopyLinkRequest(destinationWishlistId: string): { linkCopies?: boolean } {
 		const destination = bulkCopyDestinations.find(({ id }) => id === destinationWishlistId);
-		if (!bulkCopyLinksCopies || destination?.linkable === false) {
-			return { linkCopies: false };
-		}
-		return destination?.linkable === true ? { linkCopies: true } : {};
+		return !bulkCopyLinksCopies || destination?.linkable === false ? { linkCopies: false } : {};
 	}
 
 	function bulkCopySuccessToast(message: string, destinationId: string) {

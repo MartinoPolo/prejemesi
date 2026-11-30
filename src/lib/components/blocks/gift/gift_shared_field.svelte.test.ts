@@ -41,6 +41,7 @@ const sibling = {
 };
 
 const managedMember: SharedGiftMember = {
+	recipientKey: 'recipient-petr',
 	recipientDisplayName: 'Petr',
 	recipientImage: null,
 	giftId: 'gift-petr',
@@ -96,11 +97,15 @@ describe('GiftSharedField (issue #737)', () => {
 		await screen.unmount();
 	});
 
-	it('disables sharing for a gift linked with copies of the same recipient', async () => {
-		const gift = makeGift({ linkGroupKind: GIFT_LINK_GROUP_KIND.linkedCopies });
+	it('shares a gift linked with copies of the same recipient (issue #754)', async () => {
+		const gift = makeGift({ id: 'gift-1', linkGroupKind: GIFT_LINK_GROUP_KIND.linkedCopies });
 		const screen = await render(GiftSharedField, { gift });
-		await expect.element(screen.getByRole('checkbox', { name: /Anička/ })).toBeDisabled();
-		await expect.element(screen.getByText(m.gift_shared_field_linked_copy())).toBeVisible();
+		await screen.getByRole('checkbox', { name: /Anička/ }).click();
+
+		expect(mocks.shareGifts).toHaveBeenCalledWith({
+			giftIds: ['gift-1'],
+			wishlistIds: ['wishlist-anicka'],
+		});
 		await screen.unmount();
 	});
 
@@ -114,7 +119,10 @@ describe('GiftSharedField (issue #737)', () => {
 		};
 		const gift = makeGift({
 			linkGroupKind: GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
-			sharedWith: [unmanagedMember, { ...managedMember, recipientDisplayName: 'Eva' }],
+			sharedWith: [
+				unmanagedMember,
+				{ ...managedMember, recipientKey: 'recipient-eva', recipientDisplayName: 'Eva' },
+			],
 		});
 		const screen = await render(GiftSharedField, { gift });
 		const lockedRow = screen.getByTestId('gift-share-list-row').filter({ hasText: 'Petr' });

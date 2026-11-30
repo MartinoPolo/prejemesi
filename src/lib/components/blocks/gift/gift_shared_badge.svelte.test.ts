@@ -18,6 +18,7 @@ import {
 vi.mock('$env/dynamic/public', () => ({ env: {} }));
 
 const anicka: SharedGiftMember = {
+	recipientKey: 'recipient-0',
 	recipientDisplayName: 'Anička',
 	recipientImage: null,
 	giftId: 'gift-anicka',
@@ -112,6 +113,38 @@ describe('GiftSharedBadge', () => {
 		await expect
 			.element(popover.getByRole('link', { name: 'Aniččiny Vánoce' }))
 			.toHaveAttribute('href', expect.stringContaining('/w/anicka-vanoce'));
+		await screen.unmount();
+	});
+
+	it('names a recipient once to a manager of several of their lists, linking every list', async () => {
+		await page.viewport(1280, 760);
+		const anickaBirthday: SharedGiftMember = {
+			...anicka,
+			giftId: 'gift-anicka-birthday',
+			wishlistId: 'wishlist-anicka-birthday',
+			wishlistShortId: 'anicka-narozeniny',
+			wishlistTitle: 'Aniččiny narozeniny',
+		};
+		const screen = await render(GiftSharedBadge, {
+			gift: sharedGift([anicka, anickaBirthday]),
+			role: WISHLIST_ROLES.moderator,
+		});
+		const trigger = screen.getByRole('button', { name: badgeLabel });
+		await expect.element(trigger).not.toHaveTextContent('+1');
+		await trigger.click();
+		const popover = page.getByRole('dialog', { name: m.gift_shared_explanation_title() });
+		await expect
+			.element(popover.getByTestId('gift-shared-explanation-people').getByRole('listitem'))
+			.toHaveTextContent('Anička');
+		await expect
+			.element(popover.getByTestId('gift-shared-explanation-text'))
+			.toHaveTextContent(gifterReservingText);
+		await expect
+			.element(popover.getByRole('link', { name: 'Aniččiny Vánoce' }))
+			.toHaveAttribute('href', expect.stringContaining('/w/anicka-vanoce'));
+		await expect
+			.element(popover.getByRole('link', { name: 'Aniččiny narozeniny' }))
+			.toHaveAttribute('href', expect.stringContaining('/w/anicka-narozeniny'));
 		await screen.unmount();
 	});
 

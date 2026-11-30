@@ -35,7 +35,7 @@ import {
 import { deleteUnreferencedGiftImagesBestEffort, giftImagesColumn } from './gift_gallery.js';
 import {
 	leaveLinkGroup,
-	loadSharedGiftRowsOnWishlist,
+	loadGroupedGiftRowsOnWishlist,
 	lockLinkedCopies,
 } from './gift_link_group.js';
 import { galleryImageKeys } from '$lib/modules/gifts/gift_images.js';
@@ -200,11 +200,11 @@ export const deleteWishlistOperation = defineOperation({
 	exposure: OPERATION_EXPOSURE.humanOnly,
 	input: DeleteWishlistInputSchema,
 	async run(context, input) {
-		// Shared gifts leave their groups with the list, so their other rows are locked first.
-		const sharedGiftIdsBeforeLock = (
-			await loadSharedGiftRowsOnWishlist(context.transaction, input.wishlistId)
-		).map((sharedGift) => sharedGift.id);
-		await lockLinkedCopies(context.transaction, sharedGiftIdsBeforeLock, {
+		// Linked and shared gifts leave their groups with the list, so their other rows are locked first.
+		const groupedGiftIdsBeforeLock = (
+			await loadGroupedGiftRowsOnWishlist(context.transaction, input.wishlistId)
+		).map((groupedGift) => groupedGift.id);
+		await lockLinkedCopies(context.transaction, groupedGiftIdsBeforeLock, {
 			wishlistIds: [input.wishlistId],
 			heldWishlistLocks: context.heldWishlistLocks,
 		});
@@ -224,16 +224,20 @@ export const deleteWishlistOperation = defineOperation({
 		if (input.onlyIfEmpty === true && giftImageRows.length > 0) {
 			return { wishlistShortId: wishlistRow.shortId, deleted: false };
 		}
-		const sharedGiftRows = await loadSharedGiftRowsOnWishlist(
+		const groupedGiftRows = await loadGroupedGiftRowsOnWishlist(
 			context.transaction,
 			input.wishlistId,
 		);
-		if (sharedGiftRows.some((sharedGift) => !sharedGiftIdsBeforeLock.includes(sharedGift.id))) {
+		if (
+			groupedGiftRows.some(
+				(groupedGift) => !groupedGiftIdsBeforeLock.includes(groupedGift.id),
+			)
+		) {
 			error(409, SERVER_ERROR.CONFLICT);
 		}
-		// Unlike linked copies, a shared gift stays with the recipients of its remaining lists.
-		for (const sharedGift of sharedGiftRows) {
-			await leaveLinkGroup(context.transaction, sharedGift);
+		// The gift stays linked or shared on its remaining lists.
+		for (const groupedGift of groupedGiftRows) {
+			await leaveLinkGroup(context.transaction, groupedGift);
 		}
 		await context.transaction
 			.update(wishlist)
