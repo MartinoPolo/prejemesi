@@ -67,6 +67,7 @@ import {
 } from './gift_read_operations.js';
 import { cancelOwnReservationOperation, reserveGiftOperation } from './reservation_operations.js';
 import { undoGiftRevisionBatchOperation } from './gift_undo_operations.js';
+import { toggleGiftLikeOperation } from './gift_like_operations.js';
 import {
 	archiveWishlistOperation,
 	deleteWishlistOperation,
@@ -229,6 +230,31 @@ describe.skipIf(!DB_READY)('linking copies (issue #742)', () => {
 			{ sourceWishlistId: sourceWishlist.id },
 		);
 		expect(destinations.find((row) => row.id === otherWishlist.id)?.linkable).toBe(false);
+	});
+
+	it('copies a gift into a list that already holds its copy without a second link', async () => {
+		const { sourceWishlist, destinationWishlist, sourceGiftId, copyGiftId } =
+			await linkedPair();
+		const destinations = await executeOperation(
+			managerActor,
+			readBulkCopyDestinationsOperation,
+			{ sourceWishlistId: sourceWishlist.id, giftIds: [sourceGiftId] },
+		);
+		expect(destinations.find((row) => row.id === destinationWishlist.id)?.linkable).toBe(false);
+		const input = {
+			sourceWishlistId: sourceWishlist.id,
+			destinationWishlistId: destinationWishlist.id,
+			giftIds: [sourceGiftId],
+		};
+		await expectRejection(
+			executeOperation(managerActor, bulkCopyGiftsOperation, { ...input, linkCopies: true }),
+			400,
+			SERVER_ERROR.BULK_COPY_LINK_NOT_ALLOWED,
+		);
+		const secondCopy = await executeOperation(managerActor, bulkCopyGiftsOperation, input);
+		expect(secondCopy.linkedIds).toEqual([]);
+		expect(await linkGroupIdOf(secondCopy.createdIds[0]!)).toBeNull();
+		expect(await linkGroupIdOf(copyGiftId)).toBe(await linkGroupIdOf(sourceGiftId));
 	});
 
 	it('copies without a link when asked not to link', async () => {
@@ -627,6 +653,30 @@ describe.skipIf(!DB_READY)('leaving a link group (issue #742)', () => {
 		expect(thirdReservations).toHaveLength(1);
 	});
 
+	it('counts a liker of either copy once and lets them unlike from the other (issue #754)', async () => {
+		const { sourceWishlist, sourceGiftId, copyGiftId } = await linkedPair({
+			source: { sharedAt: new Date() },
+			destination: { sharedAt: new Date() },
+		});
+		expect(
+			await executeOperation(reserverActor, toggleGiftLikeOperation, {
+				giftId: sourceGiftId,
+			}),
+		).toEqual({ liked: true, likeCount: 1 });
+		expect(
+			await executeOperation(secondReserverActor, toggleGiftLikeOperation, {
+				giftId: copyGiftId,
+			}),
+		).toEqual({ liked: true, likeCount: 2 });
+		expect(
+			await executeOperation(reserverActor, toggleGiftLikeOperation, { giftId: copyGiftId }),
+		).toEqual({ liked: false, likeCount: 1 });
+		const listed = asVisitorGift(
+			await readListGift(managerActor, sourceWishlist.shortId, sourceGiftId),
+		);
+		expect(listed.likeCount).toBe(1);
+	});
+
 	it('dissolves a group left with a single copy', async () => {
 		const { sourceGiftId, copyGiftId } = await linkedPair();
 		await executeOperation(managerActor, deleteGiftOperation, { giftId: copyGiftId });
@@ -827,7 +877,7 @@ describe.skipIf(!DB_READY)('the strictest copy freezes the others (issue #742)',
 });
 
 describe.skipIf(!DB_READY)('linked copies on deleted and archived lists (issue #742)', () => {
-	it('keeps a copy on a deleted list in the group, counting its reservations and syncing received', async () => {
+	it('takes a copy on a deleted draft list out of the group (issue #754)', async () => {
 		const { sourceWishlist, sourceGiftId, copyGiftId, destinationWishlist } = await linkedPair({
 			source: { sharedAt: new Date() },
 		});
@@ -835,15 +885,14 @@ describe.skipIf(!DB_READY)('linked copies on deleted and archived lists (issue #
 		await executeOperation(recipientActor, deleteWishlistOperation, {
 			wishlistId: destinationWishlist.id,
 		});
-		const linkGroupId = await linkGroupIdOf(sourceGiftId);
-		expect(linkGroupId).not.toBeNull();
-		expect(await linkGroupIdOf(copyGiftId)).toBe(linkGroupId);
-		await expectNoneAvailable(reserve(secondReserverActor, sourceGiftId));
+		expect(await linkGroupIdOf(copyGiftId)).toBeNull();
+		expect(await linkGroupIdOf(sourceGiftId)).toBeNull();
+		await reserve(secondReserverActor, sourceGiftId);
 		await executeOperation(managerActor, markGiftReceivedOperation, {
 			giftId: sourceGiftId,
 			received: true,
 		});
-		expect((await readGift(copyGiftId)).received).toBe(true);
+		expect((await readGift(copyGiftId)).received).toBe(false);
 		const listed = await readListGift(managerActor, sourceWishlist.shortId, sourceGiftId);
 		expect(listed.linkedCopies).toEqual([]);
 	});
@@ -1117,8 +1166,18 @@ describe.skipIf(!DB_READY)('copying links (issue #742)', () => {
 });
 
 describe('which wishlists share a recipient (issue #742)', () => {
-	const account = (recipientUserId: string) => ({ recipientUserId, recipientName: null });
-	const written = (recipientName: string | null) => ({ recipientUserId: null, recipientName });
+	let wishlistCount = 0;
+	const wishlistId = () => `wishlist-${(wishlistCount += 1)}`;
+	const account = (recipientUserId: string) => ({
+		id: wishlistId(),
+		recipientUserId,
+		recipientName: null,
+	});
+	const written = (recipientName: string | null) => ({
+		id: wishlistId(),
+		recipientUserId: null,
+		recipientName,
+	});
 
 	it('matches equal written names ignoring surrounding whitespace', () => {
 		expect(wishlistsShareRecipient(written('Babička'), written('  Babička '))).toBe(true);

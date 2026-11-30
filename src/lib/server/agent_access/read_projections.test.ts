@@ -300,6 +300,7 @@ describe('projectAgentWishlistGifts', () => {
 
 	it('names a shared gift’s other lists to a restricted token only where it may reach them', () => {
 		const sharedMember = (wishlistId: string) => ({
+			recipientKey: `recipient-of-${wishlistId}`,
 			recipientDisplayName: `Recipient of ${wishlistId}`,
 			recipientImage: null,
 			giftId: `gift-on-${wishlistId}`,

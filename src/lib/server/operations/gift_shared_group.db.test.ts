@@ -5,7 +5,6 @@ import {
 	RESERVER_ID,
 	captureError,
 	createGiftFixture,
-	createWishlistFixture,
 	errorMessage,
 	expectRejection,
 	fixtureId,
@@ -51,7 +50,10 @@ import {
 	unlinkGiftOperation,
 	updateGiftOperation,
 } from './gift_mutation_operations.js';
-import { readWishlistGiftsOperation } from './gift_read_operations.js';
+import {
+	readBulkCopyDestinationsOperation,
+	readWishlistGiftsOperation,
+} from './gift_read_operations.js';
 import { reserveGiftOperation, unreserveGiftOperation } from './reservation_operations.js';
 import { readReservationLedgerOperation } from './reservation_read_operations.js';
 import { toggleGiftLikeOperation } from './gift_like_operations.js';
@@ -342,26 +344,6 @@ describe.skipIf(!DB_READY)('sharing a gift across recipients (issue #737)', () =
 		);
 	});
 
-	it('refuses a linked copy of one recipient’s gift', async () => {
-		const sourceWishlist = await createWishlistFixture();
-		const copyWishlist = await createWishlistFixture();
-		const siblingWishlist = await recipientWishlist({ userId: SIBLING_ID });
-		const giftId = await createGiftFixture(sourceWishlist.id);
-		await executeOperation(managerActor, bulkCopyGiftsOperation, {
-			sourceWishlistId: sourceWishlist.id,
-			destinationWishlistId: copyWishlist.id,
-			giftIds: [giftId],
-		});
-		await expectRejection(
-			executeOperation(managerActor, shareGiftsOperation, {
-				giftIds: [giftId],
-				wishlistIds: [siblingWishlist.id],
-			}),
-			400,
-			SERVER_ERROR.GIFT_SHARE_LINKED_COPY,
-		);
-	});
-
 	it('adds another list to a shared gift, but only for a manager of every list', async () => {
 		const { firstGiftId, secondGiftId, secondWishlist } = await sharedPair();
 		const thirdWishlist = await recipientWishlist({ name: 'Bratranec' });
@@ -519,6 +501,7 @@ describe.skipIf(!DB_READY)('one shared gift on every list (issue #737)', () => {
 		expect(managerView.linkedCopies).toEqual([]);
 		expect(managerView.sharedWith).toEqual([
 			{
+				recipientKey: 'recipient-0',
 				recipientDisplayName: 'Sourozenec',
 				recipientImage: null,
 				giftId: secondGiftId,
@@ -531,6 +514,7 @@ describe.skipIf(!DB_READY)('one shared gift on every list (issue #737)', () => {
 		expect(visitorView.linkGroupKind).toBe(GIFT_LINK_GROUP_KIND.sharedAcrossRecipients);
 		expect(visitorView.sharedWith).toEqual([
 			{
+				recipientKey: 'recipient-0',
 				recipientDisplayName: 'Sourozenec',
 				recipientImage: null,
 				giftId: null,
@@ -585,6 +569,16 @@ describe.skipIf(!DB_READY)('surprise protection of a shared gift (issue #737)', 
 			executeOperation(siblingActor, toggleGiftLikeOperation, { giftId: firstGiftId }),
 			403,
 			SERVER_ERROR.RECIPIENT_CANNOT_LIKE_OWN_GIFTS,
+		);
+	});
+
+	it('refuses a recipient reserving a fully reserved shared gift without revealing it is reserved', async () => {
+		const { firstGiftId } = await sharedPair();
+		await reserve(reserverActor, firstGiftId);
+		await expectRejection(
+			reserve(siblingActor, firstGiftId),
+			403,
+			SERVER_ERROR.RECIPIENT_CANNOT_RESERVE_OWN_GIFTS,
 		);
 	});
 
@@ -830,7 +824,7 @@ describe.skipIf(!DB_READY)('lifecycle of a shared gift (issue #737)', () => {
 		await reserve(reserverActor, firstGiftId);
 	});
 
-	it('is removed from a list by deleting it there, never by unlinking', async () => {
+	it('is removed from a recipient’s only list by deleting it there, never by unlinking', async () => {
 		const { secondGiftId } = await sharedPair();
 		await expectRejection(
 			executeOperation(managerActor, unlinkGiftOperation, { giftId: secondGiftId }),
@@ -838,19 +832,498 @@ describe.skipIf(!DB_READY)('lifecycle of a shared gift (issue #737)', () => {
 			SERVER_ERROR.SHARED_GIFT_CANNOT_UNLINK,
 		);
 	});
+});
 
-	it('copies a shared gift to a list of the same recipient without joining its group', async () => {
-		const { firstGiftId, firstWishlist } = await sharedPair();
-		const otherOwnWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+/** A gift shared between both children, also linked to a second list of the first child. */
+async function linkedSharedGift(
+	options: {
+		gift?: Parameters<typeof createGiftFixture>[1];
+		ownCopy?: Parameters<typeof recipientWishlist>[1];
+	} = {},
+) {
+	const pair = await sharedPair({ gift: options.gift });
+	const ownCopyWishlist = await recipientWishlist({ userId: RECIPIENT_ID }, options.ownCopy);
+	const copy = await executeOperation(managerActor, bulkCopyGiftsOperation, {
+		sourceWishlistId: pair.firstWishlist.id,
+		destinationWishlistId: ownCopyWishlist.id,
+		giftIds: [pair.firstGiftId],
+		linkCopies: true,
+	});
+	return { ...pair, ownCopyWishlist, ownCopyGiftId: copy.createdIds[0]!, copy };
+}
+
+describe.skipIf(!DB_READY)('a gift both linked and shared (issue #754)', () => {
+	it('keys every listed row of one recipient alike, listing each managed row once', async () => {
+		const { firstWishlist, secondWishlist, secondGiftId, ownCopyWishlist } =
+			await linkedSharedGift();
+		const managerView = await readListGift(managerActor, secondWishlist.shortId, secondGiftId);
+		const managerListedWishlistIds = managerView.sharedWith.map((member) => member.wishlistId);
+		expect(managerListedWishlistIds).toHaveLength(2);
+		expect(managerListedWishlistIds).toEqual(
+			expect.arrayContaining([firstWishlist.id, ownCopyWishlist.id]),
+		);
+		const [firstMember, ownCopyMember] = managerView.sharedWith;
+		expect(firstMember!.recipientKey).toBe(ownCopyMember!.recipientKey);
+		const visitorView = await readListGift(null, secondWishlist.shortId, secondGiftId);
+		expect(visitorView.sharedWith).toEqual([
+			expect.objectContaining({ recipientKey: firstMember!.recipientKey, wishlistId: null }),
+		]);
+	});
+
+	it('shares a linked copy with another recipient in its one group', async () => {
+		const sourceWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+		const copyWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+		const siblingWishlist = await recipientWishlist({ userId: SIBLING_ID });
+		const sourceGiftId = await createGiftFixture(sourceWishlist.id);
 		const copy = await executeOperation(managerActor, bulkCopyGiftsOperation, {
-			sourceWishlistId: firstWishlist.id,
-			destinationWishlistId: otherOwnWishlist.id,
-			giftIds: [firstGiftId],
+			sourceWishlistId: sourceWishlist.id,
+			destinationWishlistId: copyWishlist.id,
+			giftIds: [sourceGiftId],
 		});
+		const shared = await executeOperation(managerActor, shareGiftsOperation, {
+			giftIds: [sourceGiftId],
+			wishlistIds: [siblingWishlist.id],
+		});
+		const groupId = await linkGroupIdOf(sourceGiftId);
+		expect(groupId).not.toBeNull();
+		expect(await linkGroupIdOf(copy.createdIds[0]!)).toBe(groupId);
+		expect(await linkGroupIdOf(shared.createdIds[0]!)).toBe(groupId);
+		const listed = await readListGift(managerActor, sourceWishlist.shortId, sourceGiftId);
+		expect(listed.linkedCopies.map((linkedCopy) => linkedCopy.wishlistId)).toEqual([
+			copyWishlist.id,
+		]);
+		expect(listed.sharedWith.map((member) => member.wishlistId)).toEqual([siblingWishlist.id]);
+	});
+
+	it('refuses sharing a linked copy to a správce who does not manage every list of its group', async () => {
+		const sourceWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+		const copyWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+		const siblingWishlist = await recipientWishlist({ userId: SIBLING_ID });
+		await assignManager(sourceWishlist.id, OTHER_MANAGER_ID);
+		await assignManager(siblingWishlist.id, OTHER_MANAGER_ID);
+		const sourceGiftId = await createGiftFixture(sourceWishlist.id);
+		await executeOperation(managerActor, bulkCopyGiftsOperation, {
+			sourceWishlistId: sourceWishlist.id,
+			destinationWishlistId: copyWishlist.id,
+			giftIds: [sourceGiftId],
+		});
+		await expectRejection(
+			executeOperation(otherManagerActor, shareGiftsOperation, {
+				giftIds: [sourceGiftId],
+				wishlistIds: [siblingWishlist.id],
+			}),
+			403,
+			SERVER_ERROR.GIFT_SHARE_NOT_MANAGER,
+		);
+		expect(
+			await executeOperation(otherManagerActor, readGiftShareDestinationsOperation, {
+				giftIds: [sourceGiftId],
+			}),
+		).toEqual([]);
+	});
+
+	it('link-copies a shared gift to another list of the same recipient into its group', async () => {
+		const { firstGiftId, secondGiftId, secondWishlist, ownCopyWishlist, ownCopyGiftId, copy } =
+			await linkedSharedGift();
+		expect(copy.linkedIds).toEqual([ownCopyGiftId]);
+		const groupId = await linkGroupIdOf(firstGiftId);
+		expect(await linkGroupIdOf(secondGiftId)).toBe(groupId);
+		expect(await linkGroupIdOf(ownCopyGiftId)).toBe(groupId);
+		const listed = await readListGift(managerActor, ownCopyWishlist.shortId, ownCopyGiftId);
+		expect(listed.linkedCopies.map((linkedCopy) => linkedCopy.giftId)).toEqual([firstGiftId]);
+		expect(listed.sharedWith.map((member) => member.wishlistId)).toEqual([secondWishlist.id]);
+	});
+
+	it('copies a shared gift unlinked for a správce who does not manage every list, refusing only an explicit link', async () => {
+		const { firstWishlist, firstGiftId, secondGiftId } = await sharedPair();
+		const ownCopyWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+		await assignManager(firstWishlist.id, OTHER_MANAGER_ID);
+		await assignManager(ownCopyWishlist.id, OTHER_MANAGER_ID);
+		const plainGiftId = await createGiftFixture(firstWishlist.id);
+		const linkableFor = async (giftIds: string[]) =>
+			(
+				await executeOperation(otherManagerActor, readBulkCopyDestinationsOperation, {
+					sourceWishlistId: firstWishlist.id,
+					giftIds,
+				})
+			).find((row) => row.id === ownCopyWishlist.id)?.linkable;
+		expect(await linkableFor([firstGiftId])).toBe(false);
+		expect(await linkableFor([firstGiftId, plainGiftId])).toBe(true);
+		const copyRequest = {
+			sourceWishlistId: firstWishlist.id,
+			destinationWishlistId: ownCopyWishlist.id,
+			giftIds: [firstGiftId],
+		};
+		await expectRejection(
+			executeOperation(otherManagerActor, bulkCopyGiftsOperation, {
+				...copyRequest,
+				linkCopies: true,
+			}),
+			403,
+			SERVER_ERROR.BULK_COPY_LINK_NOT_MANAGER,
+		);
+		const unlinkedCopy = await executeOperation(
+			otherManagerActor,
+			bulkCopyGiftsOperation,
+			copyRequest,
+		);
+		expect(unlinkedCopy.linkedIds).toEqual([]);
+		expect(await linkGroupIdOf(unlinkedCopy.createdIds[0]!)).toBeNull();
+
+		const mixedCopy = await executeOperation(otherManagerActor, bulkCopyGiftsOperation, {
+			...copyRequest,
+			giftIds: [firstGiftId, plainGiftId],
+		});
+		const [sharedCopyId, plainCopyId] = mixedCopy.createdIds;
+		expect(mixedCopy.linkedIds).toEqual([plainCopyId]);
+		expect(await linkGroupIdOf(sharedCopyId!)).toBeNull();
+		expect(await linkGroupIdOf(plainCopyId!)).toBe(await linkGroupIdOf(plainGiftId));
+		expect(await linkGroupIdOf(firstGiftId)).toBe(await linkGroupIdOf(secondGiftId));
+	});
+
+	it('link-copies a shared gift to another list of any of its recipients into its group', async () => {
+		const { firstGiftId, secondWishlist, secondGiftId } = await sharedPair();
+		const secondOwnWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+		const plainGiftId = await createGiftFixture(secondWishlist.id);
+		const destinations = await executeOperation(
+			managerActor,
+			readBulkCopyDestinationsOperation,
+			{ sourceWishlistId: secondWishlist.id, giftIds: [secondGiftId, plainGiftId] },
+		);
+		expect(destinations.find((row) => row.id === secondOwnWishlist.id)?.linkable).toBe(true);
+		const copyRequest = {
+			sourceWishlistId: secondWishlist.id,
+			destinationWishlistId: secondOwnWishlist.id,
+			giftIds: [secondGiftId, plainGiftId],
+		};
+		await expectRejection(
+			executeOperation(managerActor, bulkCopyGiftsOperation, {
+				...copyRequest,
+				linkCopies: true,
+			}),
+			400,
+			SERVER_ERROR.BULK_COPY_LINK_NOT_ALLOWED,
+		);
+		const copy = await executeOperation(managerActor, bulkCopyGiftsOperation, copyRequest);
+		const [sharedCopyId, plainCopyId] = copy.createdIds;
+		expect(copy.linkedIds).toEqual([sharedCopyId]);
+		expect(await linkGroupIdOf(sharedCopyId!)).toBe(await linkGroupIdOf(firstGiftId));
+		expect(await linkGroupIdOf(plainCopyId!)).toBeNull();
+		expect(await linkGroupIdOf(plainGiftId)).toBeNull();
+	});
+
+	it('never puts a second row of a shared gift on a list that holds one', async () => {
+		const { secondWishlist, secondGiftId, ownCopyWishlist } = await linkedSharedGift();
+		const destinations = await executeOperation(
+			managerActor,
+			readBulkCopyDestinationsOperation,
+			{ sourceWishlistId: secondWishlist.id, giftIds: [secondGiftId] },
+		);
+		expect(destinations.find((row) => row.id === ownCopyWishlist.id)?.linkable).toBe(false);
+		const copyRequest = {
+			sourceWishlistId: secondWishlist.id,
+			destinationWishlistId: ownCopyWishlist.id,
+			giftIds: [secondGiftId],
+		};
+		await expectRejection(
+			executeOperation(managerActor, bulkCopyGiftsOperation, {
+				...copyRequest,
+				linkCopies: true,
+			}),
+			400,
+			SERVER_ERROR.BULK_COPY_LINK_NOT_ALLOWED,
+		);
+		const copy = await executeOperation(managerActor, bulkCopyGiftsOperation, copyRequest);
 		expect(copy.linkedIds).toEqual([]);
 		expect(await linkGroupIdOf(copy.createdIds[0]!)).toBeNull();
 	});
+
+	it('shares one reservation pool and keeps it a surprise to every recipient on every row', async () => {
+		const { secondGiftId, ownCopyWishlist, ownCopyGiftId } = await linkedSharedGift();
+		await reserve(reserverActor, ownCopyGiftId);
+		const thrown = await captureError(reserve(outsiderActor, secondGiftId));
+		expect(thrown).toMatchObject({ status: 400 });
+		expect(JSON.parse(errorMessage(thrown))).toMatchObject({
+			code: SERVER_ERROR.NOT_ENOUGH_AVAILABLE,
+		});
+		await assignManager(ownCopyWishlist.id, SIBLING_ID);
+		expect(
+			carriesReservationState(
+				await readListGift(siblingActor, ownCopyWishlist.shortId, ownCopyGiftId),
+			),
+		).toBe(false);
+		await expectRejection(
+			reserve(siblingActor, ownCopyGiftId),
+			403,
+			SERVER_ERROR.RECIPIENT_CANNOT_RESERVE_OWN_GIFTS,
+		);
+	});
+
+	it('lets a správce unlink a row without its own reservation while another row is reserved', async () => {
+		const { firstGiftId, secondGiftId, ownCopyGiftId } = await linkedSharedGift({
+			gift: { quantity: 2 },
+		});
+		await reserve(reserverActor, secondGiftId);
+		await executeOperation(managerActor, unlinkGiftOperation, { giftId: ownCopyGiftId });
+		expect(await linkGroupIdOf(ownCopyGiftId)).toBeNull();
+		expect(await linkGroupIdOf(firstGiftId)).not.toBeNull();
+		expect(await linkGroupIdOf(secondGiftId)).toBe(await linkGroupIdOf(firstGiftId));
+	});
+
+	it('keeps a reserved row in the group, telling only správci it is reserved', async () => {
+		const { ownCopyWishlist, ownCopyGiftId } = await linkedSharedGift({
+			gift: { quantity: 2 },
+		});
+		await reserve(reserverActor, ownCopyGiftId);
+		await expectRejection(
+			executeOperation(managerActor, unlinkGiftOperation, { giftId: ownCopyGiftId }),
+			400,
+			SERVER_ERROR.SHARED_GIFT_UNLINK_RESERVED,
+		);
+		await expectRejection(
+			executeOperation(recipientActor, unlinkGiftOperation, { giftId: ownCopyGiftId }),
+			400,
+			SERVER_ERROR.SHARED_GIFT_UNLINK_ASK_MANAGER,
+		);
+		await assignManager(ownCopyWishlist.id, SIBLING_ID);
+		await expectRejection(
+			executeOperation(siblingActor, unlinkGiftOperation, { giftId: ownCopyGiftId }),
+			400,
+			SERVER_ERROR.SHARED_GIFT_UNLINK_ASK_MANAGER,
+		);
+		expect(await linkGroupIdOf(ownCopyGiftId)).not.toBeNull();
+	});
+
+	it('tells a recipient to ask a správce on a shared list even with no reservation anywhere', async () => {
+		const { ownCopyGiftId } = await linkedSharedGift();
+		await expectRejection(
+			executeOperation(recipientActor, unlinkGiftOperation, { giftId: ownCopyGiftId }),
+			400,
+			SERVER_ERROR.SHARED_GIFT_UNLINK_ASK_MANAGER,
+		);
+		expect(await linkGroupIdOf(ownCopyGiftId)).not.toBeNull();
+	});
+
+	it('tells a recipient to ask a správce even for an unreserved row on a draft list', async () => {
+		const { ownCopyGiftId } = await linkedSharedGift({ ownCopy: { status: 'draft' } });
+		await expectRejection(
+			executeOperation(recipientActor, unlinkGiftOperation, { giftId: ownCopyGiftId }),
+			400,
+			SERVER_ERROR.SHARED_GIFT_UNLINK_ASK_MANAGER,
+		);
+		expect(await linkGroupIdOf(ownCopyGiftId)).not.toBeNull();
+	});
+
+	it('tells a recipient to ask a správce for a reserved row on a list reverted to draft', async () => {
+		const { ownCopyWishlist, ownCopyGiftId } = await linkedSharedGift({
+			gift: { quantity: 2 },
+		});
+		await reserve(reserverActor, ownCopyGiftId);
+		await getDb()
+			.update(wishlist)
+			.set({ status: 'draft', sharedAt: null })
+			.where(eq(wishlist.id, ownCopyWishlist.id));
+		await expectRejection(
+			executeOperation(recipientActor, unlinkGiftOperation, { giftId: ownCopyGiftId }),
+			400,
+			SERVER_ERROR.SHARED_GIFT_UNLINK_ASK_MANAGER,
+		);
+	});
+
+	it('never unlinks a recipient’s last row, even when another recipient has several', async () => {
+		const { secondGiftId } = await linkedSharedGift();
+		await expectRejection(
+			executeOperation(managerActor, unlinkGiftOperation, { giftId: secondGiftId }),
+			400,
+			SERVER_ERROR.SHARED_GIFT_CANNOT_UNLINK,
+		);
+	});
+
+	it('takes a deleted draft list’s row out of the group, keeping the others grouped', async () => {
+		const { firstGiftId, secondGiftId, ownCopyWishlist, ownCopyGiftId } =
+			await linkedSharedGift({ ownCopy: { status: 'draft' } });
+		await executeOperation(managerActor, deleteWishlistOperation, {
+			wishlistId: ownCopyWishlist.id,
+		});
+		expect(await linkGroupIdOf(ownCopyGiftId)).toBeNull();
+		expect(await linkGroupIdOf(firstGiftId)).not.toBeNull();
+		expect(await linkGroupIdOf(secondGiftId)).toBe(await linkGroupIdOf(firstGiftId));
+	});
+
+	it('moves an unreserved shared gift to another list of its recipient, keeping the group whole', async () => {
+		const { firstWishlist, firstGiftId, secondWishlist, secondGiftId } = await sharedPair();
+		await getDb()
+			.update(wishlist)
+			.set({ kind: 'permanent', occasion: 'permanent' })
+			.where(eq(wishlist.id, firstWishlist.id));
+		const ownListWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+		const move = await executeOperation(managerActor, bulkCopyGiftsOperation, {
+			sourceWishlistId: firstWishlist.id,
+			destinationWishlistId: ownListWishlist.id,
+			giftIds: [firstGiftId],
+			removeUnreservedSources: true,
+		});
+		const movedGiftId = move.createdIds[0]!;
+		expect(move.removedSourceIds).toEqual([firstGiftId]);
+		expect(move.linkedIds).toEqual([movedGiftId]);
+		expect((await readGift(firstGiftId)).deletedAt).not.toBeNull();
+		expect(await linkGroupIdOf(firstGiftId)).toBeNull();
+		const groupId = await linkGroupIdOf(secondGiftId);
+		expect(groupId).not.toBeNull();
+		expect(await linkGroupIdOf(movedGiftId)).toBe(groupId);
+		const secondRow = await readListGift(managerActor, secondWishlist.shortId, secondGiftId);
+		expect(secondRow.sharedWith.map((member) => member.giftId)).toEqual([movedGiftId]);
+		expect(secondRow.linkedCopies).toEqual([]);
+		const movedRow = await readListGift(managerActor, ownListWishlist.shortId, movedGiftId);
+		expect(movedRow.sharedWith.map((member) => member.giftId)).toEqual([secondGiftId]);
+		expect(movedRow.linkedCopies).toEqual([]);
+	});
+
+	it('links a copy to a list of a written-name recipient of the gift and refuses sharing to another', async () => {
+		const accountWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+		const grandmotherWishlist = await recipientWishlist({ name: 'Babička' });
+		const secondGrandmotherWishlist = await recipientWishlist({ name: ' Babička ' });
+		const thirdGrandmotherWishlist = await recipientWishlist({ name: 'Babička' });
+		const giftId = await createGiftFixture(accountWishlist.id);
+		const shared = await executeOperation(managerActor, shareGiftsOperation, {
+			giftIds: [giftId],
+			wishlistIds: [grandmotherWishlist.id],
+		});
+		const copy = await executeOperation(managerActor, bulkCopyGiftsOperation, {
+			sourceWishlistId: accountWishlist.id,
+			destinationWishlistId: secondGrandmotherWishlist.id,
+			giftIds: [giftId],
+		});
+		expect(copy.linkedIds).toEqual(copy.createdIds);
+		const groupId = await linkGroupIdOf(giftId);
+		expect(await linkGroupIdOf(shared.createdIds[0]!)).toBe(groupId);
+		expect(await linkGroupIdOf(copy.createdIds[0]!)).toBe(groupId);
+		await expectRejection(
+			executeOperation(managerActor, shareGiftsOperation, {
+				giftIds: [giftId],
+				wishlistIds: [thirdGrandmotherWishlist.id],
+			}),
+			400,
+			SERVER_ERROR.GIFT_SHARE_SAME_RECIPIENT,
+		);
+		const shareDestinations = await executeOperation(
+			managerActor,
+			readGiftShareDestinationsOperation,
+			{ giftIds: [giftId] },
+		);
+		expect(shareDestinations.map((destination) => destination.id)).not.toContain(
+			thirdGrandmotherWishlist.id,
+		);
+	});
+
+	it('counts a liker of any row once across the group', async () => {
+		const { firstWishlist, firstGiftId, ownCopyGiftId } = await linkedSharedGift();
+		await executeOperation(likerActor, toggleGiftLikeOperation, { giftId: ownCopyGiftId });
+		const unliked = await executeOperation(likerActor, toggleGiftLikeOperation, {
+			giftId: firstGiftId,
+		});
+		expect(unliked).toEqual({ liked: false, likeCount: 0 });
+		await executeOperation(likerActor, toggleGiftLikeOperation, { giftId: ownCopyGiftId });
+		const firstRow = asVisitorGift(
+			await readListGift(managerActor, firstWishlist.shortId, firstGiftId),
+		);
+		expect(firstRow.likeCount).toBe(1);
+	});
 });
+
+async function storedLinkGroupKind(giftId: string) {
+	const [group] = await getDb()
+		.select({ kind: giftLinkGroup.kind })
+		.from(giftLinkGroup)
+		.where(eq(giftLinkGroup.id, (await linkGroupIdOf(giftId))!));
+	return group?.kind;
+}
+
+describe.skipIf(!DB_READY)(
+	'a group behaves by its recipients, not its stored kind (issue #754)',
+	() => {
+		it('treats linked copies shared later as a shared gift on every row', async () => {
+			const sourceWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+			const copyWishlist = await recipientWishlist({ userId: RECIPIENT_ID });
+			const siblingWishlist = await recipientWishlist({ userId: SIBLING_ID });
+			const sourceGiftId = await createGiftFixture(sourceWishlist.id, { quantity: 2 });
+			const copy = await executeOperation(managerActor, bulkCopyGiftsOperation, {
+				sourceWishlistId: sourceWishlist.id,
+				destinationWishlistId: copyWishlist.id,
+				giftIds: [sourceGiftId],
+			});
+			const copyGiftId = copy.createdIds[0]!;
+			const shared = await executeOperation(managerActor, shareGiftsOperation, {
+				giftIds: [sourceGiftId],
+				wishlistIds: [siblingWishlist.id],
+			});
+			const siblingGiftId = shared.createdIds[0]!;
+			expect(await storedLinkGroupKind(sourceGiftId)).toBe(GIFT_LINK_GROUP_KIND.linkedCopies);
+
+			await expectRejection(
+				reserve(siblingActor, copyGiftId),
+				403,
+				SERVER_ERROR.RECIPIENT_CANNOT_RESERVE_OWN_GIFTS,
+			);
+			await expectRejection(
+				executeOperation(siblingActor, toggleGiftLikeOperation, { giftId: copyGiftId }),
+				403,
+				SERVER_ERROR.RECIPIENT_CANNOT_LIKE_OWN_GIFTS,
+			);
+			await expectRejection(
+				reserve(recipientActor, siblingGiftId),
+				403,
+				SERVER_ERROR.RECIPIENT_CANNOT_RESERVE_OWN_GIFTS,
+			);
+			await reserve(reserverActor, sourceGiftId);
+			await assignManager(copyWishlist.id, SIBLING_ID);
+			expect(
+				carriesReservationState(
+					await readListGift(siblingActor, copyWishlist.shortId, copyGiftId),
+				),
+			).toBe(false);
+			await expectRejection(
+				executeOperation(recipientActor, unlinkGiftOperation, { giftId: copyGiftId }),
+				400,
+				SERVER_ERROR.SHARED_GIFT_UNLINK_ASK_MANAGER,
+			);
+			await expectRejection(
+				executeOperation(managerActor, unlinkGiftOperation, { giftId: siblingGiftId }),
+				400,
+				SERVER_ERROR.SHARED_GIFT_CANNOT_UNLINK,
+			);
+		});
+
+		it('treats a shared gift left with one recipient as linked copies', async () => {
+			const { firstWishlist, firstGiftId, secondGiftId, ownCopyWishlist, ownCopyGiftId } =
+				await linkedSharedGift({ gift: { quantity: 2 } });
+			await assignManager(firstWishlist.id, SIBLING_ID);
+			await executeOperation(managerActor, deleteGiftOperation, { giftId: secondGiftId });
+			expect(await storedLinkGroupKind(firstGiftId)).toBe(
+				GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
+			);
+
+			await reserve(reserverActor, ownCopyGiftId);
+			const siblingView = asVisitorGift(
+				await readListGift(siblingActor, firstWishlist.shortId, firstGiftId),
+			);
+			expect(siblingView.reservedCount).toBe(1);
+			expect(siblingView.sharedWith).toEqual([]);
+			expect(siblingView.linkedCopies.map((linkedCopy) => linkedCopy.wishlistId)).toEqual([
+				ownCopyWishlist.id,
+			]);
+			await reserve(siblingActor, firstGiftId);
+
+			await executeOperation(recipientActor, unlinkGiftOperation, { giftId: ownCopyGiftId });
+			expect(await linkGroupIdOf(ownCopyGiftId)).toBeNull();
+			const [keptReservation] = await getDb()
+				.select({ deletedAt: reservation.deletedAt })
+				.from(reservation)
+				.where(eq(reservation.giftId, ownCopyGiftId));
+			expect(keptReservation?.deletedAt).toBeNull();
+		});
+	},
+);
 
 describe.skipIf(!DB_READY)(
 	'a shared gift’s reservation state on other surfaces (issue #737)',

@@ -24,14 +24,13 @@ import { giftColumnsWithImages } from './gift_gallery.js';
 import { mapCategoriesIntoWishlist, type SourceCategory } from './gift_category_mapping.js';
 import {
 	createLinkGroup,
-	loadLinkGroupKinds,
-	loadLinkedSiblings,
 	LinkGroupMembershipChanged,
-	loadViewerManagedWishlistIds,
+	loadLiveSiblingsManagedBy,
 	lockLinkedCopies,
 	lockWithStableLinkGroups,
 	wishlistsShareRecipient,
 	type LinkGroupMember,
+	type RecipientIdentity,
 } from './gift_link_group.js';
 import {
 	loadManagedOpenWishlists,
@@ -52,29 +51,19 @@ const ReadGiftShareDestinationsInputSchema = v.strictObject({
 	giftIds: v.pipe(v.array(v.string()), v.minLength(1), v.maxLength(MAX_BULK_COPY_GIFTS)),
 });
 
-type RecipientIdentity = Pick<WishlistRow, 'recipientUserId' | 'recipientName'>;
-
-/** Every pair of the lists has different recipients, as a shared gift needs. */
-function recipientsAllDiffer(wishlists: readonly RecipientIdentity[]): boolean {
-	return wishlists.every((first, index) =>
-		wishlists.slice(index + 1).every((second) => !wishlistsShareRecipient(first, second)),
+/**
+ * Each new list has a recipient of its own: none of the lists already holding the gift, whose
+ * linked copies may share one, nor another new list has it.
+ */
+function destinationRecipientsAllNew(
+	holders: readonly RecipientIdentity[],
+	destinations: readonly RecipientIdentity[],
+): boolean {
+	return destinations.every((destination, index) =>
+		[...holders, ...destinations.slice(index + 1)].every(
+			(other) => !wishlistsShareRecipient(destination, other),
+		),
 	);
-}
-
-/** The gift's other live rows, and whether the actor manages every list holding one. */
-async function loadLiveSiblingsManagedBy(
-	database: DatabaseTransaction | ReturnType<typeof getDb>,
-	actorUserId: string,
-	giftRow: { id: string; linkGroupId: string | null },
-): Promise<{ siblings: LinkGroupMember[]; managesEveryList: boolean }> {
-	const siblings = (await loadLinkedSiblings(database, giftRow)).filter(
-		(member) => member.wishlist.deletedAt === null,
-	);
-	const managedWishlistIds = await loadViewerManagedWishlistIds(database, actorUserId, siblings);
-	return {
-		siblings,
-		managesEveryList: siblings.every((member) => managedWishlistIds.has(member.wishlist.id)),
-	};
 }
 
 interface SharedGiftSource {
@@ -186,23 +175,16 @@ async function requireShareDestination(
 }
 
 /**
- * Checks one gift may be shared to the destinations: the actor manages its list and every list it
- * is already shared with, it is no linked copy, and every list ends up with a different recipient.
+ * Checks one gift may be shared to the destinations: the actor manages its list and every list of
+ * its link group, linked copies included, and each destination adds a recipient of its own.
  */
 async function planSharedGiftSource(
 	transaction: DatabaseTransaction,
 	actorUserId: string,
 	source: { giftRow: GiftRow; categories: SourceCategory[] },
 	destinations: ReadonlyMap<string, WishlistRow>,
-	linkGroupKinds: ReadonlyMap<string, string>,
 ): Promise<SharedGiftSource> {
 	const { giftRow } = source;
-	if (
-		giftRow.linkGroupId !== null &&
-		linkGroupKinds.get(giftRow.linkGroupId) === GIFT_LINK_GROUP_KIND.linkedCopies
-	) {
-		error(400, SERVER_ERROR.GIFT_SHARE_LINKED_COPY);
-	}
 	const { role, wishlistRow } = await resolveWishlistAccess(
 		transaction,
 		actorUserId,
@@ -228,12 +210,12 @@ async function planSharedGiftSource(
 	const destinationIds = [...destinations.keys()].filter(
 		(destinationId) => !memberWishlistIds.has(destinationId),
 	);
-	const participants: RecipientIdentity[] = [
-		wishlistRow,
-		...siblings.map((member) => member.wishlist),
-		...destinationIds.map((destinationId) => destinations.get(destinationId)!),
-	];
-	if (!recipientsAllDiffer(participants)) {
+	if (
+		!destinationRecipientsAllNew(
+			[wishlistRow, ...siblings.map((member) => member.wishlist)],
+			destinationIds.map((destinationId) => destinations.get(destinationId)!),
+		)
+	) {
 		error(400, SERVER_ERROR.GIFT_SHARE_SAME_RECIPIENT);
 	}
 	return { ...source, wishlistRow, siblings, destinationIds };
@@ -342,10 +324,11 @@ async function appendSharedRows(
 }
 
 /**
- * Shares gifts with other recipients' wishlists (issue #737), or adds lists to gifts shared
- * already: each list gets its own row of the gift in one shared link group, with its own priority
- * and order, while every other field, reservations, received state and likes are the gift's.
- * Only a user managing every participating list may, and all lists need different recipients.
+ * Shares gifts with other recipients' wishlists (issue #737), or adds lists to gifts shared or
+ * linked already: each list gets its own row of the gift in its one link group, with its own
+ * priority and order, while every other field, reservations, received state and likes are the
+ * gift's. Only a user managing every participating list may, and each new list needs a recipient
+ * the gift does not have yet.
  */
 export const shareGiftsOperation = defineOperation({
 	name: 'shareGifts',
@@ -364,20 +347,10 @@ export const shareGiftsOperation = defineOperation({
 				await requireShareDestination(transaction, actor.userId, destinationId),
 			);
 		}
-		const linkGroupKinds = await loadLinkGroupKinds(
-			transaction,
-			lockedSources.map((source) => source.giftRow.linkGroupId),
-		);
 		const sources: SharedGiftSource[] = [];
 		for (const lockedSource of lockedSources) {
 			sources.push(
-				await planSharedGiftSource(
-					transaction,
-					actor.userId,
-					lockedSource,
-					destinations,
-					linkGroupKinds,
-				),
+				await planSharedGiftSource(transaction, actor.userId, lockedSource, destinations),
 			);
 		}
 		const sharedSources: { source: SharedGiftSource; linkGroupId: string }[] = [];
@@ -450,7 +423,7 @@ export const readGiftShareDestinationsOperation = defineOperation({
 		if (giftRows.length !== new Set(input.giftIds).size) {
 			error(404, SERVER_ERROR.GIFT_NOT_FOUND);
 		}
-		const holderWishlists: (RecipientIdentity & { id: string })[] = [];
+		const holderWishlists: RecipientIdentity[] = [];
 		for (const giftRow of giftRows) {
 			const { wishlistRow } = await requireWishlistManagement(
 				database,

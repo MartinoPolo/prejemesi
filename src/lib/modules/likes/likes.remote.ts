@@ -2,8 +2,7 @@ import * as v from 'valibot';
 import { eq, and, isNull } from 'drizzle-orm';
 import { getDb } from '$lib/server/db/index.js';
 import { alias } from 'drizzle-orm/pg-core';
-import { gift, giftLike, giftLinkGroup } from '$lib/server/db/gift.schema.js';
-import { GIFT_LINK_GROUP_KIND } from '$lib/modules/gifts/gift_link_group_kind.js';
+import { gift, giftLike } from '$lib/server/db/gift.schema.js';
 import { guardedCommand, guardedQuery, guardedQueryWithArgs } from '$lib/server/remote.js';
 import { userInterfaceActor } from '$lib/server/operations/actor.js';
 import { executeOperation } from '$lib/server/operations/runner.js';
@@ -49,18 +48,11 @@ export const getUserLikesForWishlistScoped = guardedQueryWithArgs(
 				),
 			);
 
-		// A like of any row of a shared gift likes it on every list (issue #737).
+		// A like of any row of a linked or shared gift likes it on every list.
 		const likedGift = alias(gift, 'liked_gift');
-		const sharedLikes = await database
+		const groupLikes = await database
 			.select({ giftId: gift.id })
 			.from(gift)
-			.innerJoin(
-				giftLinkGroup,
-				and(
-					eq(giftLinkGroup.id, gift.linkGroupId),
-					eq(giftLinkGroup.kind, GIFT_LINK_GROUP_KIND.sharedAcrossRecipients),
-				),
-			)
 			.innerJoin(
 				likedGift,
 				and(eq(likedGift.linkGroupId, gift.linkGroupId), isNull(likedGift.deletedAt)),
@@ -75,6 +67,6 @@ export const getUserLikesForWishlistScoped = guardedQueryWithArgs(
 			)
 			.where(and(eq(gift.wishlistId, wishlistId), isNull(gift.deletedAt)));
 
-		return [...new Set([...likes, ...sharedLikes].map((row) => row.giftId))];
+		return [...new Set([...likes, ...groupLikes].map((row) => row.giftId))];
 	},
 );

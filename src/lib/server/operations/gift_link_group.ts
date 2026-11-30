@@ -25,10 +25,7 @@ import {
 	preShareOwnerFullEditGraceExpiresAt,
 } from '$lib/modules/gifts/gift_deletion_rules.js';
 import type { LinkedGiftCopy, SharedGiftMember } from '$lib/modules/gifts/types.js';
-import {
-	GIFT_LINK_GROUP_KIND,
-	type GiftLinkGroupKind,
-} from '$lib/modules/gifts/gift_link_group_kind.js';
+import type { GiftLinkGroupKind } from '$lib/modules/gifts/gift_link_group_kind.js';
 import { loadReservedGiftIds } from './wishlist_kind_rules.js';
 import {
 	WISHLIST_ROW_LOCK,
@@ -39,6 +36,9 @@ import {
 
 type Database = DatabaseTransaction | ReturnType<typeof getDb>;
 
+/** The wishlist facts that tell whose list it is. */
+export type RecipientIdentity = Pick<WishlistRow, 'id' | 'recipientUserId' | 'recipientName'>;
+
 /** Wishlists a transaction already holds, with the lock mode it holds each in. */
 export type HeldWishlistLocks = ReadonlyMap<string, WishlistRowLock>;
 
@@ -46,7 +46,11 @@ export type HeldWishlistLocks = ReadonlyMap<string, WishlistRowLock>;
 export interface LinkGroupMember {
 	giftId: string;
 	linkGroupId: string;
-	linkGroupKind: GiftLinkGroupKind;
+	/**
+	 * The group's live rows are on wishlists of more than one recipient, which makes it a gift shared
+	 * across recipients (issue #737) besides any linked copies of one recipient (issue #742).
+	 */
+	linkGroupHasSeveralRecipients: boolean;
 	createdAt: Date;
 	/**
 	 * The wishlist's free-text recipient name, else its linked recipient's account name, else its
@@ -75,7 +79,6 @@ function linkGroupMemberColumns() {
 	return {
 		giftId: gift.id,
 		linkGroupId: gift.linkGroupId,
-		linkGroupKind: giftLinkGroup.kind,
 		createdAt: gift.createdAt,
 		recipientDisplayName: sql<string>`coalesce(${wishlist.recipientName}, ${user.name}, ${wishlist.title})`,
 		recipientImage: user.image,
@@ -95,7 +98,19 @@ function linkGroupMemberColumns() {
 	};
 }
 
-/** Every live copy of the given link groups, including copies on deleted or archived wishlists. */
+/** A wishlist's recipient: its linked account, else its written name, else the list alone. */
+function recipientIdentityKey(memberWishlist: RecipientIdentity): string {
+	if (memberWishlist.recipientUserId !== null) {
+		return `account:${memberWishlist.recipientUserId}`;
+	}
+	const writtenName = memberWishlist.recipientName?.trim() ?? '';
+	return writtenName === '' ? `wishlist:${memberWishlist.id}` : `name:${writtenName}`;
+}
+
+/**
+ * Every live copy of the given link groups, including copies on deleted or archived wishlists.
+ * Whether a group is shared across recipients derives from all of them, never from its stored kind.
+ */
 async function loadLinkGroupMembers(
 	database: Database,
 	linkGroupIds: readonly string[],
@@ -107,12 +122,28 @@ async function loadLinkGroupMembers(
 		.select(linkGroupMemberColumns())
 		.from(gift)
 		.innerJoin(wishlist, eq(wishlist.id, gift.wishlistId))
-		.innerJoin(giftLinkGroup, eq(giftLinkGroup.id, gift.linkGroupId))
 		.leftJoin(user, eq(user.id, wishlist.recipientUserId))
 		.where(and(inArray(gift.linkGroupId, [...new Set(linkGroupIds)]), isNull(gift.deletedAt)))
 		.orderBy(asc(gift.id));
+	const recipientKeysByGroupId = new Map<string, Set<string>>();
+	for (const row of rows) {
+		if (row.linkGroupId !== null) {
+			const recipientKeys = recipientKeysByGroupId.get(row.linkGroupId) ?? new Set<string>();
+			recipientKeys.add(recipientIdentityKey(row.wishlist));
+			recipientKeysByGroupId.set(row.linkGroupId, recipientKeys);
+		}
+	}
 	return rows.flatMap((row) =>
-		row.linkGroupId === null ? [] : [{ ...row, linkGroupId: row.linkGroupId }],
+		row.linkGroupId === null
+			? []
+			: [
+					{
+						...row,
+						linkGroupId: row.linkGroupId,
+						linkGroupHasSeveralRecipients:
+							(recipientKeysByGroupId.get(row.linkGroupId)?.size ?? 0) > 1,
+					},
+				],
 	);
 }
 
@@ -131,6 +162,14 @@ export async function loadLinkedSiblingsOnWishlist(
 				isNull(gift.deletedAt),
 			),
 		);
+	return loadLinkedSiblingsOfGifts(database, linkedGiftRows);
+}
+
+/** The other live copies linked to each of the given gifts, keyed by gift id; empty when unlinked. */
+export async function loadLinkedSiblingsOfGifts(
+	database: Database,
+	linkedGiftRows: readonly { id: string; linkGroupId: string | null }[],
+): Promise<Map<string, LinkGroupMember[]>> {
 	const members = await loadLinkGroupMembers(
 		database,
 		linkedGiftRows.flatMap((row) => (row.linkGroupId === null ? [] : [row.linkGroupId])),
@@ -371,6 +410,8 @@ export interface LinkGroupAvailability {
 	availableQuantity: number;
 	/** The gift itself when unlinked, otherwise every live member of its group. */
 	memberGiftIds: string[];
+	/** The gift's link group as locked, which stays put until the transaction ends. */
+	linkGroupId: string | null;
 }
 
 /**
@@ -417,6 +458,7 @@ export async function lockLinkGroupAvailability(
 			giftName: lockedGift.name,
 			availableQuantity: (lockedGift.quantity ?? 1) - Number(reserved?.totalQuantity ?? 0),
 			memberGiftIds,
+			linkGroupId: lockedGift.linkGroupId,
 		};
 	});
 }
@@ -576,9 +618,9 @@ export function listedLinkedCopies(
 	members: readonly LinkGroupMember[],
 	managedWishlistIds: ReadonlySet<string>,
 ): LinkedGiftCopy[] {
-	return members
-		.filter((member) => member.wishlist.deletedAt === null)
-		.map((member) => toLinkedGiftCopy(member, managedWishlistIds.has(member.wishlist.id)));
+	return liveMembers(members).map((member) =>
+		toLinkedGiftCopy(member, managedWishlistIds.has(member.wishlist.id)),
+	);
 }
 
 /** The members' wishlists the viewer manages, as their linked recipient or an active správce. */
@@ -618,26 +660,73 @@ export async function loadViewerManagedWishlistIds(
 	return managedWishlistIds;
 }
 
-/**
- * Gifts may link only between wishlists of the same recipient: the same account, or, for
- * recipients without one, the same written name.
- */
-export function wishlistsShareRecipient(
-	first: Pick<WishlistRow, 'recipientUserId' | 'recipientName'>,
-	second: Pick<WishlistRow, 'recipientUserId' | 'recipientName'>,
-): boolean {
-	if (first.recipientUserId !== null || second.recipientUserId !== null) {
-		return first.recipientUserId === second.recipientUserId;
-	}
-	const firstName = first.recipientName?.trim() ?? '';
-	return firstName !== '' && firstName === (second.recipientName?.trim() ?? '');
+/** The rows of a group on wishlists that are not deleted. */
+export function liveMembers(members: readonly LinkGroupMember[]): LinkGroupMember[] {
+	return members.filter((member) => member.wishlist.deletedAt === null);
 }
 
-/** Whether a gift's other live members make it a gift shared across recipients (issue #737). */
+/**
+ * Two wishlists have the same recipient: the same account, or, for recipients without one, the
+ * same written name. A wishlist with neither shares its recipient with no other wishlist.
+ */
+export function wishlistsShareRecipient(
+	first: RecipientIdentity,
+	second: RecipientIdentity,
+): boolean {
+	return recipientIdentityKey(first) === recipientIdentityKey(second);
+}
+
+/**
+ * Whether a gift's other live members make it a gift shared across recipients (issue #737): its
+ * group holds wishlists of more than one recipient, whatever kind the group was created as.
+ */
 export function isSharedAcrossRecipients(siblings: readonly LinkGroupMember[]): boolean {
-	return siblings.some(
-		(member) => member.linkGroupKind === GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
-	);
+	return siblings.some((member) => member.linkGroupHasSeveralRecipients);
+}
+
+/** Why a copy may not join its gift's link group: the server error a requested link fails with. */
+export type CopyLinkRefusal =
+	| typeof SERVER_ERROR.BULK_COPY_LINK_NOT_ALLOWED
+	| typeof SERVER_ERROR.BULK_COPY_LINK_NOT_MANAGER;
+
+/**
+ * Why a copy of a gift may not join its link group on the destination, or null when it may
+ * (issues #742, #737, #754). The destination's recipient must already receive the gift on one of
+ * its live rows, and the destination hold none of them, so no list holds one gift twice. A group
+ * with several recipients takes a row only from an actor managing every live list of it, as
+ * sharing the gift does; a group of one recipient needs only the source and the destination.
+ */
+export function copyLinkRefusal(
+	ownWishlist: RecipientIdentity,
+	liveSiblings: readonly LinkGroupMember[],
+	destination: RecipientIdentity,
+	managedWishlistIds: ReadonlySet<string>,
+): CopyLinkRefusal | null {
+	const destinationReceivesGift = [
+		ownWishlist,
+		...liveSiblings.map((member) => member.wishlist),
+	].some((memberWishlist) => wishlistsShareRecipient(memberWishlist, destination));
+	if (
+		!destinationReceivesGift ||
+		liveSiblings.some((member) => member.wishlist.id === destination.id)
+	) {
+		return SERVER_ERROR.BULK_COPY_LINK_NOT_ALLOWED;
+	}
+	if (
+		isSharedAcrossRecipients(liveSiblings) &&
+		!liveSiblings.every((member) => managedWishlistIds.has(member.wishlist.id))
+	) {
+		return SERVER_ERROR.BULK_COPY_LINK_NOT_MANAGER;
+	}
+	return null;
+}
+
+/** The gift's linked copies (issue #742): the other rows on wishlists of its own recipient. */
+export function siblingsOfSameRecipient(
+	ownWishlist: RecipientIdentity,
+	siblings: readonly LinkGroupMember[],
+): LinkGroupMember[] {
+	return siblings.filter((member) => wishlistsShareRecipient(ownWishlist, member.wishlist));
 }
 
 /**
@@ -664,14 +753,23 @@ export async function loadSharedGiftSiblings(
 	return isSharedAcrossRecipients(siblings) ? siblings : [];
 }
 
-/**
- * The rows that count as one gift: every row of a shared gift, whose likes and reservations are
- * the gift's; only the gift itself for ordinary gifts and linked copies.
- */
-export function sharedGiftRowIds(giftId: string, siblings: readonly LinkGroupMember[]): string[] {
-	return isSharedAcrossRecipients(siblings)
-		? [giftId, ...siblings.map((member) => member.giftId)]
-		: [giftId];
+/** The gift's other rows on live wishlists, and whether the actor manages every list holding one. */
+export async function loadLiveSiblingsManagedBy(
+	database: Database,
+	actorUserId: string,
+	giftRow: { id: string; linkGroupId: string | null },
+): Promise<{ siblings: LinkGroupMember[]; managesEveryList: boolean }> {
+	const siblings = liveMembers(await loadLinkedSiblings(database, giftRow));
+	const managedWishlistIds = await loadViewerManagedWishlistIds(database, actorUserId, siblings);
+	return {
+		siblings,
+		managesEveryList: siblings.every((member) => managedWishlistIds.has(member.wishlist.id)),
+	};
+}
+
+/** The rows that count as one gift for likes: every row of its link group, or the gift alone. */
+export function linkGroupRowIds(giftId: string, siblings: readonly LinkGroupMember[]): string[] {
+	return [giftId, ...siblings.map((member) => member.giftId)];
 }
 
 /**
@@ -692,63 +790,62 @@ export function assertNotSharedGiftRecipient(
 }
 
 /**
- * A shared gift's other wishlists as a viewer sees them: whose gift it also is for everyone, the
- * list itself only on wishlists the viewer manages.
+ * A shared gift's wishlists of other recipients as a viewer sees them: whose gift it also is for
+ * everyone, once per recipient, and each list itself only on wishlists the viewer manages, so a
+ * manager gets one member per managed list, told apart by an opaque per-recipient key.
  */
 export function listedSharedGiftMembers(
+	ownWishlist: RecipientIdentity,
 	siblings: readonly LinkGroupMember[],
 	managedWishlistIds: ReadonlySet<string>,
 ): SharedGiftMember[] {
 	if (!isSharedAcrossRecipients(siblings)) {
 		return [];
 	}
-	return siblings
-		.filter((member) => member.wishlist.deletedAt === null)
-		.map((member) => {
+	const listedUnmanagedRecipientKeys = new Set<string>();
+	const recipientOrdinalsByIdentityKey = new Map<string, number>();
+	return liveMembers(siblings)
+		.filter((member) => !wishlistsShareRecipient(ownWishlist, member.wishlist))
+		.flatMap((member) => {
 			const viewerManages = managedWishlistIds.has(member.wishlist.id);
-			return {
-				recipientDisplayName: member.recipientDisplayName,
-				recipientImage: member.recipientImage,
-				giftId: viewerManages ? member.giftId : null,
-				wishlistId: viewerManages ? member.wishlist.id : null,
-				wishlistShortId: viewerManages ? member.wishlist.shortId : null,
-				wishlistTitle: viewerManages ? member.wishlist.title : null,
-			};
+			const identityKey = recipientIdentityKey(member.wishlist);
+			if (!viewerManages) {
+				if (listedUnmanagedRecipientKeys.has(identityKey)) {
+					return [];
+				}
+				listedUnmanagedRecipientKeys.add(identityKey);
+			}
+			const recipientOrdinal =
+				recipientOrdinalsByIdentityKey.get(identityKey) ??
+				recipientOrdinalsByIdentityKey.size;
+			recipientOrdinalsByIdentityKey.set(identityKey, recipientOrdinal);
+			return [
+				{
+					recipientKey: `recipient-${recipientOrdinal}`,
+					recipientDisplayName: member.recipientDisplayName,
+					recipientImage: member.recipientImage,
+					giftId: viewerManages ? member.giftId : null,
+					wishlistId: viewerManages ? member.wishlist.id : null,
+					wishlistShortId: viewerManages ? member.wishlist.shortId : null,
+					wishlistTitle: viewerManages ? member.wishlist.title : null,
+				},
+			];
 		});
 }
 
-/** The kind of each given link group. */
-export async function loadLinkGroupKinds(
-	database: Database,
-	linkGroupIds: readonly (string | null)[],
-): Promise<Map<string, GiftLinkGroupKind>> {
-	const groupIds = [
-		...new Set(linkGroupIds.filter((groupId): groupId is string => groupId !== null)),
-	];
-	if (groupIds.length === 0) {
-		return new Map();
-	}
-	const rows = await database
-		.select({ id: giftLinkGroup.id, kind: giftLinkGroup.kind })
-		.from(giftLinkGroup)
-		.where(inArray(giftLinkGroup.id, groupIds));
-	return new Map(rows.map((row) => [row.id, row.kind]));
-}
-
-/** The live rows of shared gifts (issue #737) on one wishlist, in id order. */
-export function loadSharedGiftRowsOnWishlist(
+/** The live rows of linked or shared gifts on one wishlist, in id order. */
+export function loadGroupedGiftRowsOnWishlist(
 	database: Database,
 	wishlistId: string,
 ): Promise<{ id: string; linkGroupId: string | null }[]> {
 	return database
 		.select({ id: gift.id, linkGroupId: gift.linkGroupId })
 		.from(gift)
-		.innerJoin(giftLinkGroup, eq(giftLinkGroup.id, gift.linkGroupId))
 		.where(
 			and(
 				eq(gift.wishlistId, wishlistId),
 				isNull(gift.deletedAt),
-				eq(giftLinkGroup.kind, GIFT_LINK_GROUP_KIND.sharedAcrossRecipients),
+				isNotNull(gift.linkGroupId),
 			),
 		)
 		.orderBy(asc(gift.id));
@@ -757,11 +854,14 @@ export function loadSharedGiftRowsOnWishlist(
 /**
  * SQL: whether the gift with the given id is a shared gift (issue #737) the user receives as the
  * linked recipient of any of its wishlists, so its reservations stay a surprise to them on every
- * list. Its own aliases keep it correlatable to an outer query over gifts and wishlists.
+ * list. Its group is shared when another of its live rows is on a wishlist of someone else. Its
+ * own aliases keep it correlatable to an outer query over gifts and wishlists.
  */
 export function sharedGiftReceivedBySql(giftId: SQLWrapper, userId: string): SQL {
 	const receivedGift = alias(gift, 'received_gift');
 	const receivedGroupMember = alias(gift, 'received_group_member');
 	const receivedMemberWishlist = alias(wishlist, 'received_member_wishlist');
-	return sql`exists (select 1 from ${gift} as ${receivedGift} inner join ${giftLinkGroup} on ${giftLinkGroup.id} = ${receivedGift.linkGroupId} inner join ${gift} as ${receivedGroupMember} on ${receivedGroupMember.linkGroupId} = ${receivedGift.linkGroupId} inner join ${wishlist} as ${receivedMemberWishlist} on ${receivedMemberWishlist.id} = ${receivedGroupMember.wishlistId} where ${receivedGift.id} = ${giftId} and ${giftLinkGroup.kind} = ${GIFT_LINK_GROUP_KIND.sharedAcrossRecipients} and ${receivedGroupMember.deletedAt} is null and ${receivedMemberWishlist.recipientUserId} = ${userId})`;
+	const otherRecipientMember = alias(gift, 'other_recipient_member');
+	const otherRecipientWishlist = alias(wishlist, 'other_recipient_wishlist');
+	return sql`exists (select 1 from ${gift} as ${receivedGift} inner join ${gift} as ${receivedGroupMember} on ${receivedGroupMember.linkGroupId} = ${receivedGift.linkGroupId} inner join ${wishlist} as ${receivedMemberWishlist} on ${receivedMemberWishlist.id} = ${receivedGroupMember.wishlistId} where ${receivedGift.id} = ${giftId} and ${receivedGroupMember.deletedAt} is null and ${receivedMemberWishlist.recipientUserId} = ${userId} and exists (select 1 from ${gift} as ${otherRecipientMember} inner join ${wishlist} as ${otherRecipientWishlist} on ${otherRecipientWishlist.id} = ${otherRecipientMember.wishlistId} where ${otherRecipientMember.linkGroupId} = ${receivedGift.linkGroupId} and ${otherRecipientMember.deletedAt} is null and ${otherRecipientWishlist.recipientUserId} is distinct from ${userId}))`;
 }

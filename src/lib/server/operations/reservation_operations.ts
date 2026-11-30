@@ -29,6 +29,7 @@ import {
 } from './wishlist_management.js';
 import {
 	assertNotSharedGiftRecipient,
+	liveMembers,
 	loadSharedGiftSiblings,
 	sharedGiftReceivedBySql,
 	lockLinkGroupAvailability,
@@ -121,16 +122,30 @@ function reserverColumns(participant: ReservingParticipant, wishlistRow: Wishlis
  * Locks the gift row so concurrent reservations of one gift serialize, then recounts the active
  * reservations under the lock: capacity enforcement must be atomic to prevent overbooking. A linked
  * gift's copies share one capacity (issue #742), so its whole group is locked, in id order, and
- * counted. Returns the gift's name and the ids of the copies it shares capacity with.
+ * counted. A signed-in reserver who receives the gift as a shared gift (issue #737) is rejected
+ * under the same locks, so no concurrent change of the group makes them a recipient afterwards,
+ * and before the capacity check, which would reveal reservations to them. Returns the gift's name
+ * and the ids of the copies it shares capacity with.
  */
 async function lockAvailableGift(
 	transaction: DatabaseTransaction,
 	target: Pick<typeof gift.$inferSelect, 'id' | 'linkGroupId'>,
 	requestedQuantity: number,
+	reserverUserId: string | null,
 ): Promise<{ giftName: string; capacityGiftIds: string[] }> {
 	const availability = await lockLinkGroupAvailability(transaction, target);
 	if (availability === undefined) {
 		error(404, SERVER_ERROR.GIFT_NOT_FOUND);
+	}
+	if (reserverUserId !== null) {
+		assertNotSharedGiftRecipient(
+			await loadSharedGiftSiblings(transaction, {
+				id: target.id,
+				linkGroupId: availability.linkGroupId,
+			}),
+			reserverUserId,
+			SERVER_ERROR.RECIPIENT_CANNOT_RESERVE_OWN_GIFTS,
+		);
 	}
 	const available = availability.availableQuantity;
 	if (requestedQuantity > available) {
@@ -167,9 +182,10 @@ async function loadReservationAudience(
 			noticesByRow: [{ row: reservingRow, userIds: followerUserIds }],
 		};
 	}
-	const liveSiblingRows: ReservedGiftRow[] = siblings
-		.filter((member) => member.wishlist.deletedAt === null)
-		.map((member) => ({ giftId: member.giftId, wishlist: member.wishlist }));
+	const liveSiblingRows: ReservedGiftRow[] = liveMembers(siblings).map((member) => ({
+		giftId: member.giftId,
+		wishlist: member.wishlist,
+	}));
 	const memberRows = [reservingRow, ...liveSiblingRows];
 	const moderatorUserIdsByRow = await Promise.all(
 		memberRows.map((row) => activeModeratorUserIds(database, row.wishlist.id)),
@@ -257,17 +273,11 @@ async function reserveGiftForParticipant(
 		error(400, SERVER_ERROR.CANNOT_RESERVE_ON_ARCHIVED);
 	}
 	const reserver = reserverColumns(participant, target.wishlist);
-	if (participant.kind === 'user') {
-		assertNotSharedGiftRecipient(
-			await loadSharedGiftSiblings(context.transaction, target.gift),
-			participant.actor.userId,
-			SERVER_ERROR.RECIPIENT_CANNOT_RESERVE_OWN_GIFTS,
-		);
-	}
 	const { giftName, capacityGiftIds } = await lockAvailableGift(
 		context.transaction,
 		target.gift,
 		input.quantity,
+		reserver.userId,
 	);
 	const anonymousVisitorId =
 		participant.kind === 'anonymousVisitor' ? participant.claimVisitorId() : null;

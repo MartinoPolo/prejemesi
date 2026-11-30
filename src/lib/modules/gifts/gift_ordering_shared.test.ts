@@ -9,6 +9,7 @@ const SHARED = {
 	linkGroupKind: GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
 	sharedWith: [
 		{
+			recipientKey: 'recipient-0',
 			recipientDisplayName: 'Anička',
 			recipientImage: null,
 			giftId: null,

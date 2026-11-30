@@ -38,7 +38,7 @@ import {
 	BulkUpdateGiftsInputSchema,
 	GIFT_GROUPING_OPTIONS,
 } from './types.js';
-import { BulkCopyGiftsInputSchema } from './gift_bulk_copy.js';
+import { BulkCopyGiftsInputSchema, MAX_BULK_COPY_GIFTS } from './gift_bulk_copy.js';
 import { isBulkCategoryAction } from './gift_bulk_update.js';
 import { getGiftCategories } from '$lib/modules/gift-categories/gift_category_queries.remote.js';
 
@@ -153,13 +153,14 @@ export const unlinkGift = guardedCommand(unlinkGiftOperation.input, async ({ use
 	await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
 });
 
-/** Eligible non-archived destinations managed by the current actor. */
+/** Eligible non-archived destinations managed by the current actor for the selected gifts. */
 export const getBulkCopyDestinations = guardedQueryWithArgs(
-	v.string(),
-	({ user }, sourceWishlistId) =>
-		executeOperation(userInterfaceActor(user), readBulkCopyDestinationsOperation, {
-			sourceWishlistId,
-		}),
+	v.strictObject({
+		sourceWishlistId: v.string(),
+		giftIds: v.pipe(v.array(v.string()), v.minLength(1), v.maxLength(MAX_BULK_COPY_GIFTS)),
+	}),
+	({ user }, input) =>
+		executeOperation(userInterfaceActor(user), readBulkCopyDestinationsOperation, input),
 );
 
 export const bulkCopyGifts = guardedCommand(BulkCopyGiftsInputSchema, async ({ user }, input) => {

@@ -72,6 +72,7 @@ vi.mock('drizzle-orm', () => ({
 	or: vi.fn((...args: unknown[]) => ({ op: 'or', args })),
 	ne: vi.fn((...args: unknown[]) => ({ op: 'ne', args })),
 	isNull: vi.fn((arg: unknown) => ({ op: 'isNull', args: [arg] })),
+	isNotNull: vi.fn((arg: unknown) => ({ op: 'isNotNull', args: [arg] })),
 	inArray: vi.fn((...args: unknown[]) => ({ op: 'inArray', args })),
 	asc: vi.fn((arg: unknown) => ({ op: 'asc', args: [arg] })),
 	// Tagged template used as `sql<T>` in subquery projections; the result is aliased via

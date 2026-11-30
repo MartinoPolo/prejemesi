@@ -25,10 +25,14 @@ import type { RecordGiftRevisions } from '$lib/server/operations/gift_revisions.
 import type { MutationOperationContext } from '$lib/server/operations/operation.js';
 import { lockWishlistsInIdOrder } from '$lib/server/operations/wishlist_management.js';
 import {
+	copyLinkRefusal,
 	createLinkGroup,
-	loadLinkGroupKinds,
+	isSharedAcrossRecipients,
+	liveMembers,
+	loadLinkedSiblingsOfGifts,
+	loadViewerManagedWishlistIds,
 	lockLinkedCopies,
-	wishlistsShareRecipient,
+	type LinkGroupMember,
 } from '$lib/server/operations/gift_link_group.js';
 import { loadReservedGiftIds } from '$lib/server/operations/wishlist_kind_rules.js';
 import {
@@ -47,8 +51,9 @@ export const BulkCopyGiftsInputSchema = v.strictObject({
 	/** Removes each copied unreserved source gift; allowed only from a permanent wishlist. */
 	removeUnreservedSources: v.optional(v.boolean()),
 	/**
-	 * Keeps each copy linked with its source so their shared fields stay in sync. Omitted, copies
-	 * link exactly when both wishlists have the same recipient; true for other wishlists is rejected.
+	 * Keeps each copy linked with its source so their shared fields stay in sync. Omitted, each copy
+	 * links when its gift can link to the destination and the others copy unlinked; true is
+	 * rejected when any selected gift cannot link.
 	 */
 	linkCopies: v.optional(v.boolean()),
 });
@@ -126,19 +131,6 @@ export function mapCopiedTaxonomy(input: {
 			priorityOrdinal < 0 ? null : (input.destinationPriorities[priorityOrdinal]?.id ?? null),
 		categoryIds: matchedCategoryIds(input.source.categories, input.destinationCategories),
 	};
-}
-
-/** Whether the copies link with their sources; an explicit link between other recipients fails. */
-function copiesLink(
-	input: BulkCopyGiftsInput,
-	source: typeof wishlist.$inferSelect,
-	destination: typeof wishlist.$inferSelect,
-): boolean {
-	const sameRecipient = wishlistsShareRecipient(source, destination);
-	if (input.linkCopies === true && !sameRecipient) {
-		error(400, SERVER_ERROR.BULK_COPY_LINK_NOT_ALLOWED);
-	}
-	return (input.linkCopies ?? true) && sameRecipient;
 }
 
 async function assertManagedWishlist(
@@ -324,8 +316,11 @@ export async function prepareGiftCopy(
 		input.destinationWishlistId,
 		false,
 	);
-	copiesLink(input, source, destination);
 	const preflightGifts = await loadSourceGifts(database, input, false);
+	// Only explicitly requested links can fail the copy, so only they are checked before staging.
+	if (input.linkCopies === true) {
+		await planCopyLinks(database, actorId, input, source, destination, preflightGifts);
+	}
 	const operationId = generateId();
 	const plans: GiftCopyPlan[] = preflightGifts.map((source) => {
 		const destinationGiftId = generateId();
@@ -449,6 +444,66 @@ async function linkCopiesWithSources(
 	return linkedCopies;
 }
 
+/**
+ * The sources whose copies may link with them, and those among them whose group has several
+ * recipients (issues #742, #737). A gift that cannot link copies unlinked unless linking was
+ * explicitly requested, which then fails the whole copy.
+ */
+async function planCopyLinks(
+	database: Database | Transaction,
+	actorId: string,
+	input: BulkCopyGiftsInput,
+	source: typeof wishlist.$inferSelect,
+	destination: typeof wishlist.$inferSelect,
+	sourceRows: readonly SourceGift[],
+): Promise<{ linkableSourceIds: Set<string>; sharedSourceIds: Set<string> }> {
+	const linkableSourceIds = new Set<string>();
+	const sharedSourceIds = new Set<string>();
+	if (input.linkCopies === false) {
+		return { linkableSourceIds, sharedSourceIds };
+	}
+	const siblingsByGiftId = await loadLinkedSiblingsOfGifts(database, sourceRows);
+	const liveSiblingsByGiftId = new Map<string, LinkGroupMember[]>(
+		sourceRows.map((sourceRow) => [
+			sourceRow.id,
+			liveMembers(siblingsByGiftId.get(sourceRow.id) ?? []),
+		]),
+	);
+	const managedWishlistIds = await loadViewerManagedWishlistIds(
+		database,
+		actorId,
+		[...liveSiblingsByGiftId.values()].flat(),
+	);
+	for (const sourceRow of sourceRows) {
+		const liveSiblings = liveSiblingsByGiftId.get(sourceRow.id) ?? [];
+		const refusal = copyLinkRefusal(source, liveSiblings, destination, managedWishlistIds);
+		if (refusal !== null) {
+			if (input.linkCopies === true) {
+				error(refusal === SERVER_ERROR.BULK_COPY_LINK_NOT_MANAGER ? 403 : 400, refusal);
+			}
+			continue;
+		}
+		if (isSharedAcrossRecipients(liveSiblings)) {
+			sharedSourceIds.add(sourceRow.id);
+		}
+		linkableSourceIds.add(sourceRow.id);
+	}
+	return { linkableSourceIds, sharedSourceIds };
+}
+
+/**
+ * Whether a moved gift's copy stays linked: the move removes the unreserved sources, so only a
+ * reserved one stays to link with, while a shared gift's copy stays in its group with the gift's
+ * other recipients either way.
+ */
+function staysLinkedAfterMove(
+	sourceId: string,
+	sharedSourceIds: ReadonlySet<string>,
+	reservedSourceIds: ReadonlySet<string>,
+): boolean {
+	return sharedSourceIds.has(sourceId) || reservedSourceIds.has(sourceId);
+}
+
 /** The transactional part of a copy: revalidates access and the selection under locks, then appends. */
 export async function copyPreparedGifts(
 	context: Pick<MutationOperationContext, 'transaction' | 'heldWishlistLocks'> & {
@@ -483,41 +538,28 @@ export async function copyPreparedGifts(
 		input.destinationWishlistId,
 		true,
 	);
-	const linksCopies = copiesLink(input, source, destination);
 	const sourceRows = await loadSourceGifts(transaction, input, true);
 	if (sourceRows.some((source, index) => !galleryKeysMatch(source, plans[index]!.source))) {
 		error(400, SERVER_ERROR.BULK_COPY_INVALID_SELECTION);
 	}
-	// A shared gift (issue #737) never takes in a second list of one recipient: it copies unlinked.
-	const linkGroupKinds = await loadLinkGroupKinds(
+	const { linkableSourceIds, sharedSourceIds } = await planCopyLinks(
 		transaction,
-		sourceRows.map((row) => row.linkGroupId),
+		actorId,
+		input,
+		source,
+		destination,
+		sourceRows,
 	);
-	const sharedSourceIds = new Set(
-		sourceRows
-			.filter(
-				(row) =>
-					row.linkGroupId !== null &&
-					linkGroupKinds.get(row.linkGroupId) ===
-						GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
-			)
-			.map((row) => row.id),
-	);
-	if (linksCopies && input.linkCopies === true && sharedSourceIds.size > 0) {
-		error(400, SERVER_ERROR.BULK_COPY_LINK_NOT_ALLOWED);
-	}
-	// A move removes the unreserved sources afterwards, so only the reserved ones stay to link with.
 	const reservedSourceIds =
-		linksCopies && input.removeUnreservedSources === true
+		linkableSourceIds.size > 0 && input.removeUnreservedSources === true
 			? await loadReservedGiftIds(transaction, input.giftIds)
 			: undefined;
 	const linkedSourceIds = new Set(
-		linksCopies
-			? sourceRows
-					.filter((row) => !sharedSourceIds.has(row.id))
-					.filter((row) => reservedSourceIds?.has(row.id) ?? true)
-					.map((row) => row.id)
-			: [],
+		[...linkableSourceIds].filter(
+			(sourceId) =>
+				reservedSourceIds === undefined ||
+				staysLinkedAfterMove(sourceId, sharedSourceIds, reservedSourceIds),
+		),
 	);
 	const sourcePriorities = await transaction
 		.select({ id: priorityLevel.id })

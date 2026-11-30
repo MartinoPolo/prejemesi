@@ -584,8 +584,8 @@ async function removeUnreservedSourceGifts(
 
 /**
  * Copies portable gift data into another managed wishlist, optionally removing the unreserved
- * sources from a permanent wishlist. Copies between wishlists of the same recipient stay linked
- * with their sources unless `linkCopies` is false; removed sources link nothing. Image objects are
+ * sources from a permanent wishlist. A copy onto a list of one of its gift's recipients stays
+ * linked with its source unless `linkCopies` is false; removed sources link nothing. Image objects are
  * staged before the transaction and either kept (commit) or removed (failure, dry run never stages).
  */
 export const bulkCopyGiftsOperation = defineOperation({
