@@ -5,9 +5,15 @@ import {
 	WISHLIST_OCCASIONS,
 	WISHLIST_THEMES,
 } from '$lib/modules/wishlists/types.js';
+import { GIFT_LINK_GROUP_KIND } from '$lib/modules/gifts/gift_link_group_kind.js';
 import { PALETTES } from '$lib/theme/palettes.js';
 import { DEPTH_STYLES } from '$lib/theme/depth_styles.js';
 import { DARK_WISHLIST_BACKGROUNDS } from '$lib/theme/dark_wishlist_background.js';
+
+export const giftLinkGroupKindEnum = pgEnum('gift_link_group_kind', [
+	GIFT_LINK_GROUP_KIND.linkedCopies,
+	GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
+]);
 
 export const wishlistStatusEnum = pgEnum('wishlist_status', ['draft', 'active', 'archived']);
 

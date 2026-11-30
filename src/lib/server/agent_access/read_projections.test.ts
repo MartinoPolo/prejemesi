@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { GiftForRecipient, GiftForVisitor } from '$lib/modules/gifts/types.js';
+import { GIFT_LINK_GROUP_KIND } from '$lib/modules/gifts/gift_link_group_kind.js';
 import { WISHLIST_ROLES } from '$lib/modules/wishlists/types.js';
 import {
 	REVERT_CAPABILITY,
@@ -56,6 +57,9 @@ const recipientGift: GiftForRecipient = {
 	prioritySortOrder: null,
 	categoryIds: [],
 	categories: [],
+	linkedCopies: [],
+	linkGroupKind: null,
+	sharedWith: [],
 };
 
 const visitorGift: GiftForVisitor = {
@@ -67,6 +71,11 @@ const visitorGift: GiftForVisitor = {
 	myReservationId: null,
 	myReservationPurchasedAt: null,
 	myReservationQuantity: 0,
+	myReservationOnLinkedCopy: false,
+	reservedOnLinkedCopiesCount: 0,
+	linkedCopies: [],
+	linkGroupKind: null,
+	sharedWith: [],
 };
 
 const RESERVATION_AND_LIKE_FIELDS = [
@@ -76,6 +85,8 @@ const RESERVATION_AND_LIKE_FIELDS = [
 	'reserverNames',
 	'myReservationId',
 	'myReservationPurchasedAt',
+	'reservedOnLinkedCopiesCount',
+	'myReservationOnLinkedCopy',
 ];
 
 describe('projectAgentWishlist', () => {
@@ -230,7 +241,7 @@ describe('projectAgentWishlistGifts', () => {
 	it('keeps reservation state and counts but drops reserver names without the identities scope', () => {
 		const projected = projectAgentWishlistGifts(
 			{ role: WISHLIST_ROLES.moderator, gifts: [visitorGift] },
-			{ includeReserverNames: false },
+			{ includeReserverNames: false, allowedWishlistIds: null },
 		);
 		expect(projected.gifts[0]).toMatchObject({
 			reservedCount: 1,
@@ -243,7 +254,7 @@ describe('projectAgentWishlistGifts', () => {
 	it('includes reserver names with the identities scope', () => {
 		const projected = projectAgentWishlistGifts(
 			{ role: WISHLIST_ROLES.moderator, gifts: [visitorGift] },
-			{ includeReserverNames: true },
+			{ includeReserverNames: true, allowedWishlistIds: null },
 		);
 		expect(projected.gifts[0]).toMatchObject({ reserverNames: ['Petr Svoboda'] });
 	});
@@ -252,15 +263,100 @@ describe('projectAgentWishlistGifts', () => {
 		const giftWithEmail = { ...visitorGift, anonymousEmail: 'gifter@example.com' };
 		const projected = projectAgentWishlistGifts(
 			{ role: WISHLIST_ROLES.moderator, gifts: [giftWithEmail] },
-			{ includeReserverNames: true },
+			{ includeReserverNames: true, allowedWishlistIds: null },
 		);
 		expect(JSON.stringify(projected)).not.toContain('gifter@example.com');
+	});
+
+	it('shows a wishlist-restricted token only the linked copies on its wishlists', () => {
+		const linkedCopy = (wishlistId: string) => ({
+			giftId: `gift-on-${wishlistId}`,
+			wishlistId,
+			wishlistShortId: `short-${wishlistId}`,
+			wishlistTitle: `List ${wishlistId}`,
+			occasion: 'birthday' as const,
+			status: 'active' as const,
+			editsFrozenFrom: null,
+			viewerManages: true,
+		});
+		const linkedGift = {
+			...recipientGift,
+			linkedCopies: [linkedCopy('allowed'), linkedCopy('hidden')],
+		};
+		const restricted = projectAgentWishlistGifts(
+			{ role: WISHLIST_ROLES.recipient, gifts: [linkedGift] },
+			{ includeReserverNames: false, allowedWishlistIds: ['allowed'] },
+		);
+		expect(restricted.gifts[0]?.linkedCopies).toEqual([linkedCopy('allowed')]);
+		const unrestricted = projectAgentWishlistGifts(
+			{ role: WISHLIST_ROLES.recipient, gifts: [linkedGift] },
+			{ includeReserverNames: false, allowedWishlistIds: null },
+		);
+		expect(unrestricted.gifts[0]?.linkedCopies).toEqual([
+			linkedCopy('allowed'),
+			linkedCopy('hidden'),
+		]);
+	});
+
+	it('names a shared gift’s other lists to a restricted token only where it may reach them', () => {
+		const sharedMember = (wishlistId: string) => ({
+			recipientKey: `recipient-of-${wishlistId}`,
+			recipientDisplayName: `Recipient of ${wishlistId}`,
+			recipientImage: null,
+			giftId: `gift-on-${wishlistId}`,
+			wishlistId,
+			wishlistShortId: `short-${wishlistId}`,
+			wishlistTitle: `List ${wishlistId}`,
+		});
+		const sharedGift: GiftForRecipient = {
+			...recipientGift,
+			linkGroupKind: GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
+			sharedWith: [sharedMember('allowed'), sharedMember('hidden')],
+		};
+		const restricted = projectAgentWishlistGifts(
+			{ role: WISHLIST_ROLES.recipient, gifts: [sharedGift] },
+			{ includeReserverNames: false, allowedWishlistIds: ['allowed'] },
+		);
+		const [allowedMember, hiddenMember] = restricted.gifts[0]!.sharedWith;
+		expect(allowedMember).toEqual({
+			recipientDisplayName: 'Recipient of allowed',
+			recipientImage: null,
+			wishlistId: 'allowed',
+			wishlistShortId: 'short-allowed',
+			wishlistTitle: 'List allowed',
+		});
+		expect(hiddenMember).toEqual({
+			recipientDisplayName: 'Recipient of hidden',
+			recipientImage: null,
+			wishlistId: null,
+			wishlistShortId: null,
+			wishlistTitle: null,
+		});
+		expect(JSON.stringify(restricted)).not.toContain('gift-on-');
+	});
+
+	it('tells a gifter about units and their own reservation on linked copies', () => {
+		const reservedElsewhere: GiftForVisitor = {
+			...visitorGift,
+			reservedOnLinkedCopiesCount: 1,
+			myReservationId: 'reservation-elsewhere',
+			myReservationOnLinkedCopy: true,
+		};
+		const projected = projectAgentWishlistGifts(
+			{ role: WISHLIST_ROLES.visitor, gifts: [reservedElsewhere] },
+			{ includeReserverNames: false, allowedWishlistIds: null },
+		);
+		expect(projected.gifts[0]).toMatchObject({
+			reservedOnLinkedCopiesCount: 1,
+			myReservationId: 'reservation-elsewhere',
+			myReservationOnLinkedCopy: true,
+		});
 	});
 
 	it('returns the recipient shape without reservation or like data', () => {
 		const projected = projectAgentWishlistGifts(
 			{ role: WISHLIST_ROLES.recipient, gifts: [recipientGift] },
-			{ includeReserverNames: true },
+			{ includeReserverNames: true, allowedWishlistIds: null },
 		);
 		for (const field of RESERVATION_AND_LIKE_FIELDS) {
 			expect(projected.gifts[0]).not.toHaveProperty(field);
@@ -296,7 +392,7 @@ describe('agent gift categories', () => {
 					},
 				],
 			},
-			{ includeReserverNames: false },
+			{ includeReserverNames: false, allowedWishlistIds: null },
 		);
 
 		expect(projected.gifts[0]).toMatchObject({
@@ -354,7 +450,7 @@ describe('agent gift projection', () => {
 				role: WISHLIST_ROLES.recipient,
 				gifts: [{ ...recipientGift, imageKey: 'gifts/kolo.webp' }],
 			},
-			{ includeReserverNames: false },
+			{ includeReserverNames: false, allowedWishlistIds: null },
 		);
 		expect(projected.gifts[0]).not.toHaveProperty('imageKey');
 		expect(projected.gifts[0]?.imageUrl).toContain('gifts/kolo.webp');
@@ -369,6 +465,7 @@ describe('projectAgentBulkCopyDestinations', () => {
 			status: 'draft' as const,
 			kind: 'occasion' as const,
 			recipientDisplayName: 'Martin',
+			linkable: true,
 		},
 		{
 			id: 'other',
@@ -376,6 +473,7 @@ describe('projectAgentBulkCopyDestinations', () => {
 			status: 'active' as const,
 			kind: 'permanent' as const,
 			recipientDisplayName: 'Jana',
+			linkable: false,
 		},
 	];
 

@@ -66,6 +66,17 @@ const TRANSLATIONS: Record<string, TranslatorFunction> = {
 		m.server_error_bulk_copy_source_not_permanent(),
 	[SERVER_ERROR.BULK_COPY_RECIPIENT_CANNOT_MOVE]: () =>
 		m.server_error_bulk_copy_recipient_cannot_move(),
+	[SERVER_ERROR.BULK_COPY_LINK_NOT_ALLOWED]: () => m.server_error_bulk_copy_link_not_allowed(),
+	[SERVER_ERROR.BULK_COPY_LINK_NOT_MANAGER]: () => m.server_error_bulk_copy_link_not_manager(),
+	[SERVER_ERROR.GIFT_NOT_LINKED]: () => m.server_error_gift_not_linked(),
+	[SERVER_ERROR.GIFT_SHARE_NOT_MANAGER]: () => m.server_error_gift_share_not_manager(),
+	[SERVER_ERROR.GIFT_SHARE_SAME_RECIPIENT]: () => m.server_error_gift_share_same_recipient(),
+	[SERVER_ERROR.GIFT_SHARE_DESTINATION_UNAVAILABLE]: () =>
+		m.server_error_gift_share_destination_unavailable(),
+	[SERVER_ERROR.SHARED_GIFT_CANNOT_UNLINK]: () => m.server_error_shared_gift_cannot_unlink(),
+	[SERVER_ERROR.SHARED_GIFT_UNLINK_RESERVED]: () => m.server_error_shared_gift_unlink_reserved(),
+	[SERVER_ERROR.SHARED_GIFT_UNLINK_ASK_MANAGER]: () =>
+		m.server_error_shared_gift_unlink_ask_manager(),
 	[SERVER_ERROR.PERMANENT_WISHLIST_EVENT_DATE]: () =>
 		m.server_error_permanent_wishlist_event_date(),
 	[SERVER_ERROR.CANNOT_MAKE_WISHLIST_WITH_UPCOMING_EVENT_PERMANENT]: () =>
@@ -114,6 +125,16 @@ const TRANSLATIONS: Record<string, TranslatorFunction> = {
 		m.server_error_agent_proposal_selection_invalid(),
 	[SERVER_ERROR.AGENT_PROPOSAL_UNDO_UNSUPPORTED]: () =>
 		m.server_error_agent_proposal_undo_unsupported(),
+	// Restrictions of an agent grant, which the chat's tools meet as well as API clients.
+	[SERVER_ERROR.AGENT_WISHLIST_NOT_ALLOWED]: () => m.server_error_agent_wishlist_not_allowed(),
+	[SERVER_ERROR.AGENT_PROPOSAL_WISHLIST_MISMATCH]: () =>
+		m.server_error_agent_proposal_wishlist_mismatch(),
+	[SERVER_ERROR.AGENT_SCOPE_MISSING]: () => m.server_error_agent_scope_missing(),
+	[SERVER_ERROR.AGENT_OPERATION_NOT_FOUND]: () => m.server_error_agent_operation_not_found(),
+	[SERVER_ERROR.AGENT_DAILY_CHANGE_BUDGET_EXCEEDED]: () =>
+		m.server_error_agent_daily_change_budget_exceeded(),
+	[SERVER_ERROR.AGENT_DAILY_IMAGE_BUDGET_EXCEEDED]: () =>
+		m.server_error_agent_daily_image_budget_exceeded(),
 };
 
 /**

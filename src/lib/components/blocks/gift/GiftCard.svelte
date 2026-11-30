@@ -33,6 +33,9 @@
 		type GiftPresentationProps,
 	} from './gift_presentation_props.js';
 	import GiftCardGallery from './GiftCardGallery.svelte';
+	import GiftLinkChip from './GiftLinkChip.svelte';
+	import GiftSharedBadge from './GiftSharedBadge.svelte';
+	import { showsAsSharedGift } from '$lib/modules/gifts/shared_gift.js';
 	import GiftGalleryCountChip from './GiftGalleryCountChip.svelte';
 	import { GIFT_CARD_DENSITIES, type GiftCardDensity } from './gift_card_variants.js';
 
@@ -54,6 +57,7 @@
 		onreceived,
 		receivedPending = false,
 		onmore,
+		oneditlinkedcopies,
 		persistentMore = onmore !== undefined,
 		moreOpen = false,
 		moreSurface = 'menu',
@@ -71,8 +75,14 @@
 	);
 
 	const previewMarks = $derived(giftLivePreviewMarks(livePreview));
+	const showsLinkChip = $derived(role !== 'visitor' && gift.linkedCopies.length > 0);
+	const isShared = $derived(showsAsSharedGift(gift));
 	const showsTopOverlays = $derived(
-		!contextualMode || gift.categories.length > 0 || previewMarks.proposed,
+		!contextualMode ||
+			gift.categories.length > 0 ||
+			previewMarks.proposed ||
+			showsLinkChip ||
+			isShared,
 	);
 
 	const giftsContext = useGifts();
@@ -95,6 +105,8 @@
 	);
 	const { visitorGift, isFullyReserved } = $derived(displayState);
 	const presentation = $derived(displayState.presentation);
+	const likedGift = $derived(presentation.showLike ? (visitorGift ?? null) : null);
+	const showsPreviewBadge = $derived(previewMarks.proposed && livePreview !== undefined);
 	const browseActions = $derived(
 		deriveGiftBrowseActions({
 			role,
@@ -164,25 +176,53 @@
 		data-gift-card-top-overlays
 		inert={isEditorPreview}
 	>
-		{#if gift.categories.length > 0}
-			<div class="min-w-0 flex-1" data-gift-card-category-zone>
-				<GiftCategoryBadges
-					categories={gift.categories}
-					{isDimmed}
-					interactive={!contextualMode}
-				/>
+		{#if gift.categories.length > 0 || isShared}
+			<div
+				class="flex min-w-0 flex-1 flex-col items-start gap-1.5"
+				data-gift-card-category-zone
+			>
+				{#if gift.categories.length > 0}
+					<div class="w-full min-w-0">
+						<GiftCategoryBadges
+							categories={gift.categories}
+							{isDimmed}
+							interactive={!contextualMode}
+						/>
+					</div>
+				{/if}
+				{#if isShared}
+					<GiftSharedBadge
+						{gift}
+						{role}
+						compact={isCarouselCard}
+						interactive={!contextualMode}
+					/>
+				{/if}
 			</div>
 		{/if}
-		{#if presentation.showLike && visitorGift}
-			<LikeButton
-				giftId={gift.id}
-				giftName={gift.name}
-				likeCount={visitorGift.likeCount}
-				class="ml-auto"
-			/>
-		{/if}
-		{#if previewMarks.proposed && livePreview !== undefined}
-			<GiftLivePreviewBadge kind={livePreview} class="ml-auto" />
+		<!-- One trailing group keeps Like and the link sticker together at the top-right and
+		     centred on each other, whichever of them the viewer gets. -->
+		{#if likedGift !== null || showsPreviewBadge || showsLinkChip}
+			<div class="ml-auto flex shrink-0 items-center gap-1.5">
+				{#if likedGift !== null}
+					<LikeButton
+						giftId={gift.id}
+						giftName={gift.name}
+						likeCount={likedGift.likeCount}
+					/>
+				{/if}
+				{#if showsPreviewBadge && livePreview !== undefined}
+					<GiftLivePreviewBadge kind={livePreview} />
+				{/if}
+				{#if showsLinkChip}
+					<GiftLinkChip
+						linkedCopies={gift.linkedCopies}
+						giftName={gift.name}
+						interactive={!contextualMode}
+						{oneditlinkedcopies}
+					/>
+				{/if}
+			</div>
 		{/if}
 	</div>
 {/snippet}
@@ -318,7 +358,12 @@
 					{gift.name}
 				</h3>
 				<span class="flex h-[1.3rem] shrink-0 items-center sm:h-[1.95rem]">
-					<GiftPieceCount quantity={gift.quantity} role="recipient" hideWhenOne />
+					<GiftPieceCount
+						quantity={gift.quantity}
+						role="recipient"
+						hideWhenOne
+						shared={isShared}
+					/>
 				</span>
 			</div>
 

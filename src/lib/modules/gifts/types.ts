@@ -3,7 +3,10 @@ import type { gift, reservation, giftLike } from '$lib/server/db/gift.schema.js'
 import type { priorityLevel } from '$lib/server/db/wishlist.schema.js';
 import { ImageMetadataSchema, type ImageMetadata } from '$lib/modules/images/types.js';
 import type { PublicGiftCategory } from '$lib/modules/gift-categories/types.js';
+import type { WishlistOccasion } from '$lib/modules/wishlists/types.js';
+import type { WishlistStatus } from '$lib/modules/wishlists/wishlist_capabilities.js';
 import { GiftImagesSchema, type GiftImage } from './gift_images.js';
+import type { GiftLinkGroupKind } from './gift_link_group_kind.js';
 import {
 	MAX_GIFT_CATEGORIES,
 	isValidGiftCategoryIdList,
@@ -69,6 +72,47 @@ export function isPriceRangeValid<T extends { price?: number | null; priceMax?: 
 	);
 }
 
+/**
+ * Another wishlist's copy linked to a gift (issue #742), shown to its managers and recipient only;
+ * visitors never learn about other lists.
+ */
+export interface LinkedGiftCopy {
+	giftId: string;
+	wishlistId: string;
+	wishlistShortId: string;
+	wishlistTitle: string;
+	occasion: WishlistOccasion;
+	status: WishlistStatus;
+	/**
+	 * When this copy starts freezing the recipient's name, description and quantity edits on every
+	 * copy: the end of its share grace on a shared occasion wishlist, or null when sharing does not
+	 * freeze it. Reservation-caused freezes stay server-side to protect the surprise.
+	 */
+	editsFrozenFrom: Date | null;
+	/** The viewer manages this copy's wishlist (its recipient or a správce), so may unlink it. */
+	viewerManages: boolean;
+}
+
+/**
+ * Another wishlist of a shared gift (issue #737). Every viewer learns whose gift it also is; only
+ * a viewer who manages that wishlist, and so may open it, learns which list it is.
+ */
+export interface SharedGiftMember {
+	/**
+	 * Opaque and equal for every member of one recipient within the gift; a manager gets a member
+	 * per managed list, so one recipient can appear several times.
+	 */
+	recipientKey: string;
+	recipientDisplayName: string;
+	/** The linked recipient's account image; null for a recipient without an account. */
+	recipientImage: string | null;
+	/** The gift's row on that list; like the list fields, only for a list the viewer manages. */
+	giftId: string | null;
+	wishlistId: string | null;
+	wishlistShortId: string | null;
+	wishlistTitle: string | null;
+}
+
 /** Shared fields present in every gift view regardless of role. */
 export interface GiftBase {
 	id: string;
@@ -98,6 +142,15 @@ export interface GiftBase {
 	categoryIds: string[];
 	/** The categories of {@link categoryIds}, in the same order. */
 	categories: PublicGiftCategory[];
+	/** The other live copies linked to this gift on its recipient's lists; empty for visitors. */
+	linkedCopies: LinkedGiftCopy[];
+	/**
+	 * Shared when the gift's link group spans recipients, else linked when the viewer sees linked
+	 * copies, else null; derived from the group's wishlists, never from its stored kind.
+	 */
+	linkGroupKind: GiftLinkGroupKind | null;
+	/** The shared gift's wishlists of other recipients; empty unless the gift is shared. */
+	sharedWith: SharedGiftMember[];
 }
 
 /** Gift with computed fields for visitor/moderator view */
@@ -118,6 +171,13 @@ export interface GiftForVisitor extends GiftBase {
 	myReservationPurchasedAt: Date | null;
 	/** Units held by the `myReservationId` reservation, or 0 without one. */
 	myReservationQuantity: number;
+	/** The `myReservationId` reservation was made on a linked copy on another wishlist. */
+	myReservationOnLinkedCopy: boolean;
+	/**
+	 * Units included in {@link reservedCount} that were reserved on linked copies; 0 for visitors,
+	 * who never learn about other lists.
+	 */
+	reservedOnLinkedCopiesCount: number;
 }
 
 /**

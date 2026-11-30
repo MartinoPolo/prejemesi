@@ -1,7 +1,7 @@
 name: Deploy (staging)
 
-# Deploys every `dev` push to https://staging.prejemesi.cz (Worker `prejemesi-staging`)
-# so a release can be exercised before it reaches production. Staging runs on its own
+# Deploys `dev` pushes that can change the Worker to https://staging.prejemesi.cz (Worker
+# `prejemesi-staging`) so a release can be exercised before it reaches production. Staging runs on its own
 # Neon branch, Hyperdrive config and R2 bucket, and sends no email. Unlike production,
 # migrations apply automatically here: staging is where a release's migrations are
 # rehearsed. Setup and refresh: docs/STAGING.md.
@@ -12,6 +12,20 @@ name: Deploy (staging)
 on:
     push:
         branches: [dev]
+        # Pushes that cannot change the deployed Worker or its migrations skip the deploy.
+        paths-ignore:
+            - '**.md'
+            - 'docs/**'
+            - 'designs/**'
+            - 'archive/**'
+            - 'tests/**'
+            - '.mpx/**'
+            - '.claude/**'
+            - '.agents/**'
+            - '.github/workflows/ci.yml'
+            - '.github/workflows/checks.yml'
+            - '.github/workflows/full-checks.yml'
+            - '.github/workflows/deploy.yml'
     workflow_dispatch:
 
 concurrency:

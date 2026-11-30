@@ -1,11 +1,9 @@
 import * as v from 'valibot';
-import { and, count as drizzleCount, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '$lib/server/db/index.js';
 import { gift, giftLike, reservation } from '$lib/server/db/gift.schema.js';
-import { priorityLevel, wishlist } from '$lib/server/db/wishlist.schema.js';
+import { priorityLevel } from '$lib/server/db/wishlist.schema.js';
 import { user } from '$lib/server/db/auth.schema.js';
-import { moderatorAssignment } from '$lib/server/db/moderator.schema.js';
-import { wishlistScope } from '$lib/server/demo/scope.js';
 import { getAnonVisitorId } from '$lib/server/anonymous_visitor.js';
 import { resolveWishlistRole } from '$lib/modules/wishlists/wishlist_access.js';
 import {
@@ -13,14 +11,42 @@ import {
 	hidesReservationState,
 } from '$lib/modules/wishlists/wishlist_capabilities.js';
 import { activeGiftCategoriesColumn } from '$lib/modules/gift-categories/gift_categories_service.js';
-import type { GiftForRecipient, GiftForVisitor } from '$lib/modules/gifts/types.js';
+import type {
+	GiftByRole,
+	GiftForRecipient,
+	GiftForVisitor,
+	LinkedGiftCopy,
+	SharedGiftMember,
+} from '$lib/modules/gifts/types.js';
+import {
+	GIFT_LINK_GROUP_KIND,
+	type GiftLinkGroupKind,
+} from '$lib/modules/gifts/gift_link_group_kind.js';
+import { WISHLIST_ROLES, type WishlistRole } from '$lib/modules/wishlists/types.js';
+import { MAX_BULK_COPY_GIFTS } from '$lib/modules/gifts/gift_bulk_copy.js';
 import { OPERATION_EXPOSURE, OPERATION_KIND, defineOperation } from './operation.js';
 import { giftImagesColumn } from './gift_gallery.js';
 import {
+	loadManagedOpenWishlists,
 	requireLiveWishlistRowByShortId,
 	requireWishlistManagement,
+	type WishlistRow,
 } from './wishlist_management.js';
 import { requireOperationActor, type OperationActor } from './actor.js';
+import {
+	copyLinkRefusal,
+	isSharedAcrossRecipients,
+	liveMembers,
+	linkGroupRowIds,
+	listedLinkedCopies,
+	listedSharedGiftMembers,
+	loadLinkedSiblingsOnWishlist,
+	sharedGiftRecipientUserIds,
+	siblingsOfSameRecipient,
+	loadViewerManagedWishlistIds,
+	type LinkGroupMember,
+	type RecipientIdentity,
+} from './gift_link_group.js';
 
 type ReadDatabase = ReturnType<typeof getDb>;
 
@@ -67,8 +93,48 @@ function loadGiftRows(database: ReadDatabase, wishlistId: string) {
 
 type GiftReadRow = Awaited<ReturnType<typeof loadGiftRows>>[number];
 
-function toRecipientGift(row: GiftReadRow): GiftForRecipient {
-	return { ...row, categoryIds: row.categories.map((category) => category.id) };
+/** What a viewer learns of the other rows of a gift's link group. */
+interface GiftGroupView {
+	linkedCopies: LinkedGiftCopy[];
+	linkGroupKind: GiftLinkGroupKind | null;
+	sharedWith: SharedGiftMember[];
+}
+
+function toRecipientGift(row: GiftReadRow, groupView: GiftGroupView): GiftForRecipient {
+	return { ...row, categoryIds: row.categories.map((category) => category.id), ...groupView };
+}
+
+/**
+ * Only the recipient and správci learn where else a linked copy is listed; visitors never do. A
+ * shared gift tells everyone whose gift it also is (issue #737), and its lists to their managers.
+ * One group can hold both: the rows of this list's recipient are its linked copies, the others
+ * make it shared.
+ */
+function readableGroupView(
+	role: WishlistRole,
+	ownWishlist: RecipientIdentity,
+	siblings: readonly LinkGroupMember[],
+	managedWishlistIds: ReadonlySet<string>,
+): GiftGroupView {
+	const linkedCopies =
+		role === WISHLIST_ROLES.visitor
+			? []
+			: listedLinkedCopies(
+					siblingsOfSameRecipient(ownWishlist, siblings),
+					managedWishlistIds,
+				);
+	if (isSharedAcrossRecipients(siblings)) {
+		return {
+			linkedCopies,
+			linkGroupKind: GIFT_LINK_GROUP_KIND.sharedAcrossRecipients,
+			sharedWith: listedSharedGiftMembers(ownWishlist, siblings, managedWishlistIds),
+		};
+	}
+	return {
+		linkedCopies,
+		linkGroupKind: linkedCopies.length > 0 ? GIFT_LINK_GROUP_KIND.linkedCopies : null,
+		sharedWith: [],
+	};
 }
 
 interface ReservationSummary {
@@ -117,19 +183,37 @@ async function loadReservationSummaries(
 	return summariesByGiftId;
 }
 
-async function loadLikeCounts(
+/** The users actively liking each gift. */
+async function loadLikerIds(
 	database: ReadDatabase,
 	giftIds: readonly string[],
-): Promise<Map<string, number>> {
+): Promise<Map<string, Set<string>>> {
+	const likerIdsByGiftId = new Map<string, Set<string>>();
 	if (giftIds.length === 0) {
-		return new Map();
+		return likerIdsByGiftId;
 	}
-	const likeCountRows = await database
-		.select({ giftId: giftLike.giftId, count: drizzleCount() })
+	const likeRows = await database
+		.select({ giftId: giftLike.giftId, userId: giftLike.userId })
 		.from(giftLike)
-		.where(and(inArray(giftLike.giftId, giftIds), isNull(giftLike.deletedAt)))
-		.groupBy(giftLike.giftId);
-	return new Map(likeCountRows.map((row) => [row.giftId, Number(row.count)]));
+		.where(and(inArray(giftLike.giftId, [...giftIds]), isNull(giftLike.deletedAt)));
+	for (const row of likeRows) {
+		const likerIds = likerIdsByGiftId.get(row.giftId) ?? new Set<string>();
+		likerIds.add(row.userId);
+		likerIdsByGiftId.set(row.giftId, likerIds);
+	}
+	return likerIdsByGiftId;
+}
+
+/** A gift counts each liker of any row of its link group once. */
+function countLikes(
+	giftId: string,
+	siblings: readonly LinkGroupMember[],
+	likerIdsByGiftId: ReadonlyMap<string, ReadonlySet<string>>,
+): number {
+	const likerIds = linkGroupRowIds(giftId, siblings).flatMap((likedGiftId) => [
+		...(likerIdsByGiftId.get(likedGiftId) ?? []),
+	]);
+	return new Set(likerIds).size;
 }
 
 /** Accounts match by user id; anonymous visitors by their per-browser capability cookie. */
@@ -190,34 +274,129 @@ async function loadViewerReservations(
 	return reservationsByGiftId;
 }
 
-interface VisitorGiftReadings {
-	reservationSummaries: Map<string, ReservationSummary>;
-	likeCounts: Map<string, number>;
-	viewerReservations: Map<string, ViewerReservation>;
-	includeReserverNames: boolean;
+/** The viewer of one wishlist, as the reservation privacy rules see them. */
+interface ReservationViewer {
+	role: WishlistRole;
+	userId: string | null;
+	wishlistRow: Pick<WishlistRow, 'recipientIsModerator' | 'recipientUserId'>;
 }
 
-function toVisitorGift(row: GiftReadRow, readings: VisitorGiftReadings): GiftForVisitor {
-	const reservationSummary = readings.reservationSummaries.get(row.id);
-	const reservedCount = reservationSummary?.reservedCount ?? 0;
-	const viewerReservation = readings.viewerReservations.get(row.id);
+/** Every linked recipient of a shared gift's lists receives it, so it stays a surprise to them. */
+function isSharedGiftRecipient(
+	viewer: ReservationViewer,
+	siblings: readonly LinkGroupMember[],
+): boolean {
+	return (
+		viewer.userId !== null &&
+		isSharedAcrossRecipients(siblings) &&
+		sharedGiftRecipientUserIds([
+			viewer.wishlistRow,
+			...siblings.map((member) => member.wishlist),
+		]).has(viewer.userId)
+	);
+}
+
+/**
+ * Whose reservations a viewer of one gift sees: undefined when its reservation state must stay a
+ * surprise to them, otherwise the gift's other rows whose reservations count here besides its
+ * own. Linked copies and shared rows share their units, so reservations on any of them count. A
+ * recipient of a shared gift sees none of its state on any list (issue #737) unless they promoted
+ * themselves on the viewed list. A recipient who promoted themselves sees only what they would see
+ * on each row: reservations on rows whose list they promoted themselves on too.
+ */
+function groupRowsWithVisibleReservations(
+	viewer: ReservationViewer,
+	siblings: readonly LinkGroupMember[],
+): readonly LinkGroupMember[] | undefined {
+	if (hidesReservationState(viewer.role, viewer.wishlistRow.recipientIsModerator)) {
+		return undefined;
+	}
+	if (viewer.role === WISHLIST_ROLES.recipient) {
+		return siblings.filter(
+			(member) =>
+				member.wishlist.recipientIsModerator &&
+				member.wishlist.recipientUserId === viewer.userId,
+		);
+	}
+	return isSharedGiftRecipient(viewer, siblings) ? undefined : siblings;
+}
+
+interface VisitorGiftReadings {
+	role: WishlistRole;
+	wishlistRow: RecipientIdentity;
+	linkedSiblingsByGiftId: Map<string, LinkGroupMember[]>;
+	/** Wishlists of linked copies the viewer manages. */
+	managedLinkedWishlistIds: ReadonlySet<string>;
+	countedLinkedCopiesByGiftId: Map<string, readonly LinkGroupMember[]>;
+	reservationSummaries: Map<string, ReservationSummary>;
+	likerIdsByGiftId: Map<string, Set<string>>;
+	viewerReservations: Map<string, ViewerReservation>;
+}
+
+/** Units reserved on the linked copies whose reservations this viewer sees counted here. */
+function countReservedOnLinkedCopies(giftId: string, readings: VisitorGiftReadings): number {
+	const countedCopies = readings.countedLinkedCopiesByGiftId.get(giftId) ?? [];
+	return countedCopies.reduce(
+		(total, member) =>
+			total + (readings.reservationSummaries.get(member.giftId)?.reservedCount ?? 0),
+		0,
+	);
+}
+
+/** A gifter may cancel or mark bought from any copy the reservation they made on another one. */
+function viewerReservationFields(
+	giftId: string,
+	siblings: readonly LinkGroupMember[],
+	readings: VisitorGiftReadings,
+) {
+	const ownViewerReservation = readings.viewerReservations.get(giftId);
+	const viewerReservation =
+		ownViewerReservation ??
+		siblings
+			.map((member) => readings.viewerReservations.get(member.giftId))
+			.find((linkedReservation) => linkedReservation !== undefined);
 	return {
-		...toRecipientGift(row),
-		likeCount: readings.likeCounts.get(row.id) ?? 0,
-		reservedCount,
-		isFullyReserved: reservedCount >= (row.quantity ?? 1),
-		reserverNames: readings.includeReserverNames
-			? (reservationSummary?.reserverNames ?? [])
-			: [],
 		myReservationId: viewerReservation?.id ?? null,
 		myReservationPurchasedAt: viewerReservation?.purchasedAt ?? null,
 		myReservationQuantity: viewerReservation?.quantity ?? 0,
+		myReservationOnLinkedCopy:
+			viewerReservation !== undefined && ownViewerReservation === undefined,
+	};
+}
+
+function toVisitorGift(row: GiftReadRow, readings: VisitorGiftReadings): GiftForVisitor {
+	const siblings = readings.linkedSiblingsByGiftId.get(row.id) ?? [];
+	const reservationSummary = readings.reservationSummaries.get(row.id);
+	const reservedOnLinkedCopiesCount = countReservedOnLinkedCopies(row.id, readings);
+	const reservedCount = (reservationSummary?.reservedCount ?? 0) + reservedOnLinkedCopiesCount;
+	return {
+		...toRecipientGift(
+			row,
+			readableGroupView(
+				readings.role,
+				readings.wishlistRow,
+				siblings,
+				readings.managedLinkedWishlistIds,
+			),
+		),
+		likeCount: countLikes(row.id, siblings, readings.likerIdsByGiftId),
+		reservedCount,
+		isFullyReserved: reservedCount >= (row.quantity ?? 1),
+		// Names stay on the list the reservation was made on.
+		reserverNames: canSeeReserverNames(readings.role)
+			? (reservationSummary?.reserverNames ?? [])
+			: [],
+		reservedOnLinkedCopiesCount:
+			readings.role === WISHLIST_ROLES.visitor ? 0 : reservedOnLinkedCopiesCount,
+		...viewerReservationFields(row.id, siblings, readings),
 	};
 }
 
 /**
  * Role-filtered gifts of a wishlist. Surprise protection is enforced here: an ordinary recipient
- * gets no reservation data or like counts, and reserver names reach správci only.
+ * gets no reservation data or like counts, and reserver names reach správci only. A linked gift
+ * counts the reservations of its copies (issue #742); only its managers learn where they are. A
+ * shared gift (issue #737) reaches any of its recipients without reservation data on every list.
  */
 export const readWishlistGiftsOperation = defineOperation({
 	name: 'readWishlistGifts',
@@ -234,71 +413,133 @@ export const readWishlistGiftsOperation = defineOperation({
 			),
 			loadGiftRows(database, wishlistRow.id),
 		]);
+		// Link group ids stay server-side; readers get the linked copies their role may see.
+		const linkedSiblingsByGiftId = await loadLinkedSiblingsOnWishlist(database, wishlistRow.id);
+		// Any signed-in viewer may manage another list of a shared gift, visitors of this one too.
+		const managedLinkedWishlistIds =
+			actor === null
+				? new Set<string>()
+				: await loadViewerManagedWishlistIds(
+						database,
+						actor.userId,
+						[...linkedSiblingsByGiftId.values()].flat(),
+					);
+		const groupViewOf = (row: GiftReadRow) =>
+			readableGroupView(
+				role,
+				wishlistRow,
+				linkedSiblingsByGiftId.get(row.id) ?? [],
+				managedLinkedWishlistIds,
+			);
 
 		if (hidesReservationState(role, wishlistRow.recipientIsModerator)) {
-			// Recipient without self-promote: no reservation data, no like counts (protects the surprise)
-			const recipientGifts: GiftForRecipient[] = giftRows.map((row) => toRecipientGift(row));
+			// An undisclosed recipient gets no reservation data or like counts on the whole list.
+			const recipientGifts: GiftForRecipient[] = giftRows.map((row) =>
+				toRecipientGift(row, groupViewOf(row)),
+			);
 			return { role, gifts: recipientGifts } as const;
 		}
 
+		const viewer: ReservationViewer = { role, userId: actor?.userId ?? null, wishlistRow };
+		const countedLinkedCopiesByGiftId = new Map<string, readonly LinkGroupMember[]>();
+		for (const row of giftRows) {
+			const counted = groupRowsWithVisibleReservations(
+				viewer,
+				linkedSiblingsByGiftId.get(row.id) ?? [],
+			);
+			if (counted !== undefined) {
+				countedLinkedCopiesByGiftId.set(row.id, counted);
+			}
+		}
+
 		const giftIds = giftRows.map((row) => row.id);
-		const [reservationSummaries, likeCounts, viewerReservations] = await Promise.all([
-			loadReservationSummaries(database, giftIds),
-			loadLikeCounts(database, giftIds),
-			loadViewerReservations(database, giftIds, actor),
+		const siblingGiftIds = [...linkedSiblingsByGiftId.values()]
+			.flat()
+			.map((member) => member.giftId);
+		// Every sibling, not only counted ones: a viewer's own reservation shows on any copy.
+		const reservableGiftIds = [...giftIds, ...siblingGiftIds];
+		const [reservationSummaries, likerIdsByGiftId, viewerReservations] = await Promise.all([
+			loadReservationSummaries(database, reservableGiftIds),
+			loadLikerIds(database, reservableGiftIds),
+			loadViewerReservations(database, reservableGiftIds, actor),
 		]);
 		const readings: VisitorGiftReadings = {
+			role,
+			wishlistRow,
+			linkedSiblingsByGiftId,
+			managedLinkedWishlistIds,
+			countedLinkedCopiesByGiftId,
 			reservationSummaries,
-			likeCounts,
+			likerIdsByGiftId,
 			viewerReservations,
-			includeReserverNames: canSeeReserverNames(role),
 		};
-		const visitorGifts: GiftForVisitor[] = giftRows.map((row) => toVisitorGift(row, readings));
-		return { role, gifts: visitorGifts } as const;
+		// A shared gift kept a surprise from its recipient carries no reservation or like data.
+		const gifts: GiftByRole[] = giftRows.map((row) =>
+			countedLinkedCopiesByGiftId.has(row.id)
+				? toVisitorGift(row, readings)
+				: toRecipientGift(row, groupViewOf(row)),
+		);
+		return { role, gifts } as const;
 	},
 });
 
-/** Eligible non-archived copy destinations managed by the actor. */
+/**
+ * Eligible non-archived copy destinations managed by the actor; `linkable` marks the ones a copy of
+ * at least one selected gift links to, as the copy decides it, else the ones of the source's
+ * recipient when no gift is given.
+ */
 export const readBulkCopyDestinationsOperation = defineOperation({
 	name: 'readBulkCopyDestinations',
 	kind: OPERATION_KIND.read,
 	exposure: OPERATION_EXPOSURE.agent,
-	input: v.strictObject({ sourceWishlistId: v.string() }),
-	async run(context, { sourceWishlistId }) {
+	input: v.strictObject({
+		sourceWishlistId: v.string(),
+		giftIds: v.optional(
+			v.pipe(v.array(v.string()), v.minLength(1), v.maxLength(MAX_BULK_COPY_GIFTS)),
+		),
+	}),
+	async run(context, { sourceWishlistId, giftIds = [] }) {
 		const actor = requireOperationActor(context.actor);
 		const database = getDb();
-		await requireWishlistManagement(database, actor.userId, sourceWishlistId, { lock: false });
-		return database
-			.selectDistinct({
-				id: wishlist.id,
-				title: wishlist.title,
-				status: wishlist.status,
-				kind: wishlist.kind,
-				recipientDisplayName: sql<string>`coalesce(${wishlist.recipientName}, ${user.name})`,
-			})
-			.from(wishlist)
-			.leftJoin(user, eq(user.id, wishlist.recipientUserId))
-			.leftJoin(
-				moderatorAssignment,
-				and(
-					eq(moderatorAssignment.wishlistId, wishlist.id),
-					eq(moderatorAssignment.userId, actor.userId),
-					isNull(moderatorAssignment.deletedAt),
-				),
-			)
-			.where(
-				and(
-					ne(wishlist.id, sourceWishlistId),
-					ne(wishlist.status, 'archived'),
-					isNull(wishlist.deletedAt),
-					wishlistScope(),
-					or(
-						eq(wishlist.recipientUserId, actor.userId),
-						eq(moderatorAssignment.userId, actor.userId),
-					),
-				),
-			)
-			.orderBy(wishlist.title);
+		const { wishlistRow: sourceWishlistRow } = await requireWishlistManagement(
+			database,
+			actor.userId,
+			sourceWishlistId,
+			{ lock: false },
+		);
+		const destinations = (await loadManagedOpenWishlists(database, actor.userId)).filter(
+			(destination) => destination.id !== sourceWishlistId,
+		);
+		const siblingsByGiftId =
+			giftIds.length === 0
+				? new Map<string, LinkGroupMember[]>()
+				: await loadLinkedSiblingsOnWishlist(database, sourceWishlistId);
+		// Without a selection, a gift with no other rows stands in: the source's recipient decides.
+		const selectedGiftsLiveSiblings: LinkGroupMember[][] =
+			giftIds.length === 0
+				? [[]]
+				: giftIds.map((giftId) => liveMembers(siblingsByGiftId.get(giftId) ?? []));
+		const managedWishlistIds = await loadViewerManagedWishlistIds(
+			database,
+			actor.userId,
+			selectedGiftsLiveSiblings.flat(),
+		);
+		return destinations.map((destination) => ({
+			id: destination.id,
+			title: destination.title,
+			status: destination.status,
+			kind: destination.kind,
+			recipientDisplayName: destination.recipientDisplayName,
+			linkable: selectedGiftsLiveSiblings.some(
+				(liveSiblings) =>
+					copyLinkRefusal(
+						sourceWishlistRow,
+						liveSiblings,
+						destination,
+						managedWishlistIds,
+					) === null,
+			),
+		}));
 	},
 });
 

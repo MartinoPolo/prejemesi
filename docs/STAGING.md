@@ -1,6 +1,6 @@
 # Staging
 
-https://staging.prejemesi.cz runs the current `dev` branch so a release can be exercised before it reaches production. `.github/workflows/deploy-staging.yml` deploys every `dev` push: it applies pending migrations to the staging database, builds, and runs `wrangler deploy --env staging`.
+https://staging.prejemesi.cz runs the current `dev` branch so a release can be exercised before it reaches production. `.github/workflows/deploy-staging.yml` deploys every `dev` push that can change the Worker (docs-, tests- and CI-only pushes skip it): it applies pending migrations to the staging database, builds, and runs `wrangler deploy --env staging`.
 
 ## What differs from production
 
@@ -10,7 +10,7 @@ https://staging.prejemesi.cz runs the current `dev` branch so a release can be e
 | Database | Neon branch `staging` (snapshot of production) behind its own Hyperdrive config with query caching disabled like production's, since cached reads show pre-save data after edits; migrations run automatically on deploy |
 | Images | R2 bucket `prejemesi-images-staging`, public at `staging-images.prejemesi.cz`; production objects are copied in, so staging deletes never reach production |
 | Email | Off: no `RESEND_API_KEY`, so sends are skipped and logged. Sign-up verification and password reset cannot complete; see [Sign in](#sign-in) |
-| AI assistant | Scripted fake provider (`CHAT_PROVIDER=fake`, no API cost), shown only to the emails in the `CHAT_ALLOWED_EMAILS` Worker secret; switch to `anthropic` and add an `ANTHROPIC_API_KEY` secret to test the real model |
+| AI assistant | Scripted fake provider (`CHAT_PROVIDER=fake`, no API cost), shown only to the emails in the `CHAT_ALLOWED_EMAILS` Worker secret; switch to `anthropic` and add an `ANTHROPIC_API_KEY` secret to test the real model. With the `BROWSER_RENDERING_API_TOKEN` secret the chat runner also gets `browse_page` |
 | Optional | No Turnstile or presigned uploads (same-origin upload proxy instead) unless their secrets are added to the staging Worker |
 | Indexing | Every response carries `X-Robots-Tag: noindex`; Sentry reports under environment `staging` |
 

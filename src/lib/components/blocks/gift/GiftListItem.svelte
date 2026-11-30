@@ -17,6 +17,9 @@
 	import GiftPriorityBadge from './GiftPriorityBadge.svelte';
 	import GiftCategoryBadges from './GiftCategoryBadges.svelte';
 	import GiftLinkList from './GiftLinkList.svelte';
+	import GiftLinkChip from './GiftLinkChip.svelte';
+	import GiftSharedBadge from './GiftSharedBadge.svelte';
+	import { showsAsSharedGift } from '$lib/modules/gifts/shared_gift.js';
 	import GiftLivePreviewBadge from './GiftLivePreviewBadge.svelte';
 	import GiftGalleryCountChip from './GiftGalleryCountChip.svelte';
 	import { GIFT_LIVE_PREVIEW } from '$lib/components/blocks/change-proposals/change_row_model.js';
@@ -40,6 +43,7 @@
 		onreceived,
 		receivedPending = false,
 		onmore,
+		oneditlinkedcopies,
 		persistentMore = onmore !== undefined,
 		moreOpen = false,
 		moreSurface = 'menu',
@@ -52,7 +56,11 @@
 	const isEditorPreview = $derived(editorImage !== undefined);
 
 	const previewMarks = $derived(giftLivePreviewMarks(livePreview));
-	const showsTopRow = $derived(gift.categories.length > 0 || previewMarks.proposed);
+	const showsLinkChip = $derived(role !== 'visitor' && gift.linkedCopies.length > 0);
+	const isShared = $derived(showsAsSharedGift(gift));
+	const showsTopRow = $derived(
+		gift.categories.length > 0 || previewMarks.proposed || showsLinkChip,
+	);
 
 	const giftsContext = useGifts();
 
@@ -252,6 +260,14 @@
 					data-clears-count-chip={additionalImageCount > 0 || undefined}
 					inert={isEditorPreview}
 				>
+					{#if showsLinkChip}
+						<GiftLinkChip
+							linkedCopies={gift.linkedCopies}
+							giftName={gift.name}
+							interactive={!contextualMode}
+							{oneditlinkedcopies}
+						/>
+					{/if}
 					{#if previewMarks.proposed && livePreview !== undefined}
 						<GiftLivePreviewBadge kind={livePreview} />
 					{/if}
@@ -260,7 +276,7 @@
 							categories={gift.categories}
 							{isDimmed}
 							interactive={!contextualMode}
-							singleLine={additionalImageCount > 0}
+							singleLine={additionalImageCount > 0 || showsLinkChip}
 						/>
 					{/if}
 				</div>
@@ -309,7 +325,12 @@
 				<span
 					class={cn('hidden h-[1lh] shrink-0 items-center sm:flex', dimmedContentClass)}
 				>
-					<GiftPieceCount quantity={gift.quantity} role="recipient" hideWhenOne />
+					<GiftPieceCount
+						quantity={gift.quantity}
+						role="recipient"
+						hideWhenOne
+						shared={isShared}
+					/>
 				</span>
 				{#if !contextualMode && presentation.showLike && isVisitorOrModerator && visitorGift}
 					<span
@@ -323,6 +344,12 @@
 					</span>
 				{/if}
 			</div>
+
+			{#if isShared}
+				<div class="flex min-w-0 py-0.5">
+					<GiftSharedBadge {gift} {role} interactive={!contextualMode} />
+				</div>
+			{/if}
 
 			<GiftDescription
 				description={gift.description}
@@ -347,7 +374,12 @@
 				<span
 					class="flex items-baseline gap-x-1.5 text-sm text-muted-foreground before:content-['·'] empty:hidden sm:hidden"
 				>
-					<GiftPieceCount quantity={gift.quantity} role="recipient" hideWhenOne />
+					<GiftPieceCount
+						quantity={gift.quantity}
+						role="recipient"
+						hideWhenOne
+						shared={isShared}
+					/>
 				</span>
 			</div>
 

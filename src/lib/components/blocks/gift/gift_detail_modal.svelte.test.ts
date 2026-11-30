@@ -42,6 +42,9 @@ function makeGift(overrides: Partial<GiftByRole> = {}): GiftByRole {
 		prioritySortOrder: null,
 		categoryIds: [],
 		categories: [],
+		linkedCopies: [],
+		linkGroupKind: null,
+		sharedWith: [],
 		...overrides,
 	};
 }

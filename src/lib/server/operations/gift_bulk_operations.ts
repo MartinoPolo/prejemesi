@@ -41,12 +41,23 @@ import {
 	updateDataChangesGift,
 	type GiftRow,
 	type GiftUpdateData,
-} from './gift_update.js';
+} from './gift_presentation_update.js';
+import {
+	fieldSyncsLinkedCopies,
+	linkedGiftEdit,
+	propagateToLinkedCopies,
+	type LinkedCopyPolicyField,
+} from './gift_link_group_sync.js';
+import {
+	loadSharedGiftSiblings,
+	lockLinkedCopies,
+	sharedGiftReceivedBySql,
+} from './gift_link_group.js';
 import { jsonChanged } from '$lib/modules/gifts/gift_post_share.js';
 import type { GiftImage } from '$lib/modules/gifts/gift_images.js';
 import type { ManagedWishlist, WishlistRow } from './wishlist_management.js';
 import { loadReservedGiftIds, managerEditNotifiesReservers } from './wishlist_kind_rules.js';
-import { softDeleteGift } from './gift_deletion.js';
+import { sharedGiftIsReserved, softDeleteGift } from './gift_deletion.js';
 import { giftColumnsWithImages, replaceGiftGalleries } from './gift_gallery.js';
 
 function bulkJsonbValue(value: unknown) {
@@ -56,6 +67,24 @@ function bulkJsonbValue(value: unknown) {
 function bulkTimestampValue(value: Date | null) {
 	return value === null ? sql`NULL::timestamptz` : sql`${value.toISOString()}::timestamptz`;
 }
+
+/** The gift field each bulk action writes, which decides whether linked copies follow. */
+const BULK_ACTION_FIELD = {
+	priority: 'priorityLevelId',
+	category: 'categoryIds',
+	addCategory: 'categoryIds',
+	removeCategory: 'categoryIds',
+	imageFit: 'images',
+	imageBackground: 'images',
+	received: 'received',
+	restoreReceived: 'received',
+} as const satisfies Record<BulkUpdateGiftsInput['action'], LinkedCopyPolicyField>;
+
+/** The gift field each grouped reorder move writes. */
+const REORDER_GROUP_FIELD = {
+	[GIFT_GROUPING_OPTIONS.priority]: 'priorityLevelId',
+	[GIFT_GROUPING_OPTIONS.category]: 'categoryIds',
+} as const satisfies Record<GiftReorderGroupField, LinkedCopyPolicyField>;
 
 /** Presentation edits to reserved gifts are coalesced into one notice per reserver. */
 function noteManagerEdits(
@@ -84,6 +113,13 @@ export const reorderGiftsOperation = defineOperation({
 	input: ReorderGiftsInputSchema,
 	async run(context, { wishlistId, orderedGiftIds, groupChanges = [] }) {
 		const { transaction, now } = context;
+		await lockLinkedCopies(
+			transaction,
+			groupChanges
+				.filter((change) => fieldSyncsLinkedCopies(REORDER_GROUP_FIELD[change.field]))
+				.map((change) => change.giftId),
+			{ wishlistIds: [wishlistId], heldWishlistLocks: context.heldWishlistLocks },
+		);
 		const managedWishlist = await requireWishlistManagement(
 			transaction,
 			context.actor.userId,
@@ -176,6 +212,16 @@ export const reorderGiftsOperation = defineOperation({
 				after: { ...plan.giftRow, ...plan.updateData },
 			})),
 		);
+		for (const plan of changedPlans) {
+			await propagateToLinkedCopies(
+				context,
+				linkedGiftEdit(
+					plan.giftRow,
+					{ ...plan.giftRow, ...plan.updateData },
+					managedWishlist.role,
+				),
+			);
+		}
 		noteManagerEdits(
 			context,
 			managedWishlist,
@@ -376,6 +422,11 @@ export async function applyBulkGiftUpdate(
 ) {
 	const { transaction, now } = context;
 	const uniqueGiftIds = [...new Set(input.giftIds)];
+	const syncsLinkedCopies = fieldSyncsLinkedCopies(BULK_ACTION_FIELD[input.action]);
+	await lockLinkedCopies(transaction, syncsLinkedCopies ? uniqueGiftIds : [], {
+		wishlistIds: [input.wishlistId],
+		heldWishlistLocks: context.heldWishlistLocks,
+	});
 	const managedWishlist = await requireWishlistManagement(
 		transaction,
 		context.actor.userId,
@@ -425,6 +476,16 @@ export async function applyBulkGiftUpdate(
 			after: giftRowAfterWrite(plan.row, plan.updateData, plan.nextImages),
 		})),
 	);
+	for (const plan of syncsLinkedCopies ? updatePlans : []) {
+		await propagateToLinkedCopies(
+			context,
+			linkedGiftEdit(
+				plan.row,
+				giftRowAfterWrite(plan.row, plan.updateData, plan.nextImages),
+				managedWishlist.role,
+			),
+		);
+	}
 	noteManagerEdits(
 		context,
 		managedWishlist,
@@ -445,9 +506,27 @@ export const bulkUpdateGiftsOperation = defineOperation({
 	run: applyBulkGiftUpdate,
 });
 
+/** The given gifts that are shared gifts (issue #737) the user receives as one of their recipients. */
+async function loadSharedGiftIdsReceivedBy(
+	transaction: DatabaseTransaction,
+	giftIds: readonly string[],
+	userId: string,
+): Promise<Set<string>> {
+	if (giftIds.length === 0) {
+		return new Set();
+	}
+	const rows = await transaction
+		.select({ id: gift.id })
+		.from(gift)
+		.where(and(inArray(gift.id, [...giftIds]), sharedGiftReceivedBySql(gift.id, userId)));
+	return new Set(rows.map((row) => row.id));
+}
+
 /**
  * Removes the copied source gifts nobody reserved through the ordinary deletion rules; reserved
- * sources stay untouched with their reservations and likes. Each copy owns its own staged image
+ * sources, and shared gifts reserved on another list, stay untouched with their reservations and
+ * likes. A shared gift the actor receives always stays, so the move neither fails on its grace nor
+ * reveals whether it is reserved. Each copy owns its own staged image
  * object, so deleting a source's image never affects the copy.
  */
 async function removeUnreservedSourceGifts(
@@ -477,7 +556,24 @@ async function removeUnreservedSourceGifts(
 		transaction,
 		sourceGiftRows.map((row) => row.id),
 	);
-	const unreservedSourceGiftRows = sourceGiftRows.filter((row) => !reservedGiftIds.has(row.id));
+	const receivedSharedGiftIds = await loadSharedGiftIdsReceivedBy(
+		transaction,
+		sourceGiftRows.map((row) => row.id),
+		context.actor.userId,
+	);
+	const unreservedSourceGiftRows: typeof sourceGiftRows = [];
+	for (const sourceGiftRow of sourceGiftRows) {
+		if (
+			!receivedSharedGiftIds.has(sourceGiftRow.id) &&
+			!reservedGiftIds.has(sourceGiftRow.id) &&
+			!(await sharedGiftIsReserved(
+				transaction,
+				await loadSharedGiftSiblings(transaction, sourceGiftRow),
+			))
+		) {
+			unreservedSourceGiftRows.push(sourceGiftRow);
+		}
+	}
 	for (const sourceGiftRow of unreservedSourceGiftRows) {
 		await softDeleteGift(context, sourceGiftRow, managedSource, {
 			hasActiveReservation: false,
@@ -488,8 +584,9 @@ async function removeUnreservedSourceGifts(
 
 /**
  * Copies portable gift data into another managed wishlist, optionally removing the unreserved
- * sources from a permanent wishlist. Image objects are staged before the transaction and either
- * kept (commit) or removed (failure, dry run never stages).
+ * sources from a permanent wishlist. A copy onto a list of one of its gift's recipients stays
+ * linked with its source unless `linkCopies` is false; removed sources link nothing. Image objects are
+ * staged before the transaction and either kept (commit) or removed (failure, dry run never stages).
  */
 export const bulkCopyGiftsOperation = defineOperation({
 	name: 'bulkCopyGifts',
@@ -507,12 +604,11 @@ export const bulkCopyGiftsOperation = defineOperation({
 		};
 	},
 	async run(context, input, preparedCopy) {
-		const { created, destinationShortId, sourceShortId } = await copyPreparedGifts(
-			context.transaction,
+		const { created, linkedIds, destinationShortId, sourceShortId } = await copyPreparedGifts(
+			context,
 			context.actor.userId,
 			input,
 			preparedCopy,
-			context.recordGiftRevisions,
 		);
 		const removedSourceIds =
 			input.removeUnreservedSources === true
@@ -520,6 +616,7 @@ export const bulkCopyGiftsOperation = defineOperation({
 				: [];
 		return {
 			createdIds: created.map((row) => row.id),
+			linkedIds,
 			removedSourceIds,
 			destinationShortId,
 			sourceShortId,

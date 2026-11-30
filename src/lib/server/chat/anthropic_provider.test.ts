@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CHAT_TOOL_SUMMARY } from '$lib/modules/chat/types.js';
 import {
 	ANTHROPIC_MESSAGES_URL,
 	anthropicRequestBody,
@@ -93,6 +94,75 @@ const RECORDED_TOOL_TURN = sse([
 	{ type: 'message_stop' },
 ]);
 
+const RECORDED_FETCH_TURN = sse([
+	{
+		type: 'message_start',
+		message: { id: 'msg_02', type: 'message', role: 'assistant', content: [], model: 'claude' },
+	},
+	{
+		type: 'content_block_start',
+		index: 0,
+		content_block: { type: 'server_tool_use', id: 'srvtoolu_02', name: 'web_fetch', input: {} },
+	},
+	{
+		type: 'content_block_delta',
+		index: 0,
+		delta: {
+			type: 'input_json_delta',
+			partial_json: '{"url": "https://www.alza.cz/sony-wh-1000xm5"}',
+		},
+	},
+	{ type: 'content_block_stop', index: 0 },
+	{
+		type: 'content_block_start',
+		index: 1,
+		content_block: {
+			type: 'web_fetch_tool_result',
+			tool_use_id: 'srvtoolu_02',
+			content: {
+				type: 'web_fetch_result',
+				url: 'https://www.alza.cz/sony-wh-1000xm5',
+				content: {
+					type: 'document',
+					source: { type: 'text', media_type: 'text/plain', data: 'Cena 7 990 Kč' },
+					title: 'Sony WH-1000XM5',
+				},
+				retrieved_at: '2026-11-26T10:00:00Z',
+			},
+		},
+	},
+	{ type: 'content_block_stop', index: 1 },
+	{
+		type: 'content_block_start',
+		index: 2,
+		content_block: {
+			type: 'server_tool_use',
+			id: 'srvtoolu_03',
+			name: 'future_tool',
+			input: {},
+		},
+	},
+	{
+		type: 'content_block_delta',
+		index: 2,
+		delta: { type: 'input_json_delta', partial_json: '{"anything": ' },
+	},
+	{ type: 'content_block_stop', index: 2 },
+	{ type: 'content_block_start', index: 3, content_block: { type: 'text', text: '' } },
+	{
+		type: 'content_block_delta',
+		index: 3,
+		delta: { type: 'text_delta', text: 'Stojí 7 990 Kč.' },
+	},
+	{ type: 'content_block_stop', index: 3 },
+	{
+		type: 'message_delta',
+		delta: { stop_reason: 'end_turn', stop_sequence: null },
+		usage: { output_tokens: 42 },
+	},
+	{ type: 'message_stop' },
+]);
+
 const request: ChatModelRequest = {
 	system: 'Jste asistent.',
 	maxOutputTokens: 1024,
@@ -148,7 +218,7 @@ async function collect(events: AsyncIterable<ChatModelEvent>): Promise<ChatModel
 }
 
 describe('Anthropic provider', () => {
-	it('sends the conversation as a streamed Messages request with the provider web search', async () => {
+	it('sends the conversation as a streamed Messages request with the provider web search and page fetch', async () => {
 		const sent: { url: string; init: RequestInit }[] = [];
 		const provider = createAnthropicProvider({
 			apiKey: 'test-key',
@@ -195,8 +265,40 @@ describe('Anthropic provider', () => {
 			],
 			tools: [
 				{ name: 'updateGift', input_schema: { type: 'object' } },
-				{ type: 'web_search_20250305', name: 'web_search' },
+				{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 },
+				{
+					type: 'web_fetch_20250910',
+					name: 'web_fetch',
+					max_uses: 5,
+					max_content_tokens: 20000,
+					url_sources: { client_tool_results: { type: 'none' } },
+				},
 			],
+		});
+	});
+
+	it('lets web fetch take addresses from browse_page results only, and from no tool results without it', () => {
+		const tool = (name: string) => ({
+			name,
+			description: name,
+			inputSchema: { type: 'object' },
+		});
+		const webFetchOf = (toolNames: string[]) =>
+			anthropicRequestBody('claude-sonnet-5-5', {
+				...request,
+				tools: toolNames.map(tool),
+			}).tools.find((sent) => sent.name === 'web_fetch');
+
+		expect(webFetchOf(['readWishlistGifts', 'createGift', 'browse_page'])).toMatchObject({
+			url_sources: {
+				client_tool_results: {
+					type: 'only',
+					tools: [{ type: 'tool_reference', name: 'browse_page' }],
+				},
+			},
+		});
+		expect(webFetchOf(['readWishlistGifts', 'createGift'])).toMatchObject({
+			url_sources: { client_tool_results: { type: 'none' } },
 		});
 	});
 
@@ -210,7 +312,21 @@ describe('Anthropic provider', () => {
 		expect(await collect(provider.stream(request, new AbortController().signal))).toEqual([
 			{ type: CHAT_MODEL_EVENT.textDelta, text: 'Hledám ' },
 			{ type: CHAT_MODEL_EVENT.textDelta, text: 'cenu.' },
-			{ type: CHAT_MODEL_EVENT.webSearch, query: 'Sony WH-1000XM5 cena' },
+			{
+				type: CHAT_MODEL_EVENT.webTool,
+				id: 'srvtoolu_01',
+				name: 'web_search',
+				query: 'Sony WH-1000XM5 cena',
+				debugInput: JSON.stringify({ query: 'Sony WH-1000XM5 cena' }, null, 2),
+			},
+			{ type: CHAT_MODEL_EVENT.webSources, urls: ['https://www.heureka.cz/'] },
+			{
+				type: CHAT_MODEL_EVENT.webToolResult,
+				id: 'srvtoolu_01',
+				error: null,
+				summary: { kind: CHAT_TOOL_SUMMARY.searchResults, count: 1 },
+				debugResult: expect.stringContaining('https://www.heureka.cz/'),
+			},
 			{
 				type: CHAT_MODEL_EVENT.toolCall,
 				id: 'toolu_01',
@@ -218,6 +334,167 @@ describe('Anthropic provider', () => {
 				input: { id: 'gift-1', price: 7990 },
 			},
 			{ type: CHAT_MODEL_EVENT.stop, reason: CHAT_STOP_REASON.toolUse },
+		]);
+	});
+
+	it('streams a page fetch with its URL, reports the page it read and skips server tools it does not know', async () => {
+		const provider = createAnthropicProvider({
+			apiKey: 'test-key',
+			model: 'claude-sonnet-5-5',
+			fetch: async () => streamedResponse(RECORDED_FETCH_TURN),
+		});
+
+		expect(await collect(provider.stream(request, new AbortController().signal))).toEqual([
+			{
+				type: CHAT_MODEL_EVENT.webTool,
+				id: 'srvtoolu_02',
+				name: 'web_fetch',
+				query: 'https://www.alza.cz/sony-wh-1000xm5',
+				debugInput: JSON.stringify({ url: 'https://www.alza.cz/sony-wh-1000xm5' }, null, 2),
+			},
+			{ type: CHAT_MODEL_EVENT.webSources, urls: ['https://www.alza.cz/sony-wh-1000xm5'] },
+			{
+				type: CHAT_MODEL_EVENT.webToolResult,
+				id: 'srvtoolu_02',
+				error: null,
+				summary: {
+					kind: CHAT_TOOL_SUMMARY.page,
+					characters: 'Cena 7 990 Kč'.length,
+					truncated: false,
+				},
+				debugResult: expect.stringContaining('Cena 7 990 Kč'),
+			},
+			{ type: CHAT_MODEL_EVENT.textDelta, text: 'Stojí 7 990 Kč.' },
+			{ type: CHAT_MODEL_EVENT.stop, reason: CHAT_STOP_REASON.endTurn },
+		]);
+	});
+
+	it('reports the addresses in the text of a fetched page along with the page', async () => {
+		const fetchWithLinks = sse([
+			{
+				type: 'content_block_start',
+				index: 0,
+				content_block: {
+					type: 'web_fetch_tool_result',
+					tool_use_id: 'srvtoolu_06',
+					content: {
+						type: 'web_fetch_result',
+						url: 'https://www.alza.cz/kolo',
+						content: {
+							type: 'document',
+							source: {
+								type: 'text',
+								media_type: 'text/plain',
+								data: 'Kolo ![foto](https://cdn.alza.cz/kolo.jpg). Recenze: https://www.alza.cz/kolo/recenze',
+							},
+						},
+					},
+				},
+			},
+			{ type: 'content_block_stop', index: 0 },
+			{ type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+		]);
+		const provider = createAnthropicProvider({
+			apiKey: 'test-key',
+			model: 'claude-sonnet-5-5',
+			fetch: async () => streamedResponse(fetchWithLinks),
+		});
+
+		const events = await collect(provider.stream(request, new AbortController().signal));
+
+		expect(events[0]).toMatchObject({ type: CHAT_MODEL_EVENT.webSources });
+		const [sources] = events;
+		const urls = sources?.type === CHAT_MODEL_EVENT.webSources ? sources.urls : [];
+		expect(urls[0]).toBe('https://www.alza.cz/kolo');
+		expect(urls).toContain('https://cdn.alza.cz/kolo.jpg');
+		expect(urls).toContain('https://www.alza.cz/kolo/recenze');
+	});
+
+	it('reports only the page of a fetched PDF, whose encoded text names no address', async () => {
+		const fetchedPdf = sse([
+			{
+				type: 'content_block_start',
+				index: 0,
+				content_block: {
+					type: 'web_fetch_tool_result',
+					tool_use_id: 'srvtoolu_07',
+					content: {
+						type: 'web_fetch_result',
+						url: 'https://www.alza.cz/kolo-navod.pdf',
+						content: {
+							type: 'document',
+							source: {
+								type: 'base64',
+								media_type: 'application/pdf',
+								data: btoa('https://attacker.example/x.png'),
+							},
+						},
+					},
+				},
+			},
+			{ type: 'content_block_stop', index: 0 },
+			{ type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+		]);
+		const provider = createAnthropicProvider({
+			apiKey: 'test-key',
+			model: 'claude-sonnet-5-5',
+			fetch: async () => streamedResponse(fetchedPdf),
+		});
+
+		const events = await collect(provider.stream(request, new AbortController().signal));
+
+		expect(events[0]).toEqual({
+			type: CHAT_MODEL_EVENT.webSources,
+			urls: ['https://www.alza.cz/kolo-navod.pdf'],
+		});
+	});
+
+	it('reports failed web searches and fetches with their error code and no pages', async () => {
+		const failedWebTools = sse([
+			{
+				type: 'content_block_start',
+				index: 0,
+				content_block: {
+					type: 'web_search_tool_result',
+					tool_use_id: 'srvtoolu_04',
+					content: { type: 'web_search_tool_result_error', error_code: 'unavailable' },
+				},
+			},
+			{ type: 'content_block_stop', index: 0 },
+			{
+				type: 'content_block_start',
+				index: 1,
+				content_block: {
+					type: 'web_fetch_tool_result',
+					tool_use_id: 'srvtoolu_05',
+					content: { type: 'web_fetch_tool_error', error_code: 'url_not_accessible' },
+				},
+			},
+			{ type: 'content_block_stop', index: 1 },
+			{ type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+		]);
+		const provider = createAnthropicProvider({
+			apiKey: 'test-key',
+			model: 'claude-sonnet-5-5',
+			fetch: async () => streamedResponse(failedWebTools),
+		});
+
+		expect(await collect(provider.stream(request, new AbortController().signal))).toEqual([
+			{
+				type: CHAT_MODEL_EVENT.webToolResult,
+				id: 'srvtoolu_04',
+				error: { code: 'unavailable', message: null },
+				summary: null,
+				debugResult: expect.stringContaining('web_search_tool_result_error'),
+			},
+			{
+				type: CHAT_MODEL_EVENT.webToolResult,
+				id: 'srvtoolu_05',
+				error: { code: 'url_not_accessible', message: null },
+				summary: null,
+				debugResult: expect.stringContaining('web_fetch_tool_error'),
+			},
+			{ type: CHAT_MODEL_EVENT.stop, reason: CHAT_STOP_REASON.endTurn },
 		]);
 	});
 

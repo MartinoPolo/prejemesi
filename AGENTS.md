@@ -35,7 +35,7 @@ When debugging or analyzing issues related to third-party libraries, delegate ex
 - **Default to raw Playwright** via the project's own installed `playwright` dependency — it has no MCP layer, so it works in every session:
     - Quick screenshot / crawl / click: `node scripts/shot.mjs <route> --base <origin> [--user martin|jana|petr|eva|tomas] [--mobile] [--dark] [--full] [--wait <sel>]`. Prints the PNG path; Read it back to view. Run from **PowerShell** (Git Bash mangles leading-slash args; from Bash prefix `MSYS_NO_PATHCONV=1`).
     - Repeatable verification: a `@playwright/test` spec in the right tier (`tests/e2e` or `tests/release`), reusing `tests/e2e/fixtures/{auth,wishlist}-helpers.ts`.
-- Run focused local Playwright specs for affected browser behavior; leave the full E2E suite to CI. Visible changes still require visual acceptance. Coordinate parallel sessions using `docs/TESTING.md#parallel-work-and-browser-ownership`.
+- Run focused local Playwright specs for affected browser behavior; pull-request CI runs no Playwright, and the full E2E suite runs only at the production deploy. Visible changes still require visual acceptance. Coordinate parallel sessions using `docs/TESTING.md#parallel-work-and-browser-ownership`.
 - Prereqs: dev server (`pnpm run dev`) + seeded DB (`pnpm db:seed`). Authed routes are under the `(app)` group: `/my-lists`, `/followed`, `/moderated`, `/settings`, `/w/<id>`.
 - Prefer explicit `waitForSelector` over `waitUntil: 'networkidle'` (networkidle hangs on SSE/long-poll surfaces).
 
@@ -49,19 +49,19 @@ When debugging or analyzing issues related to third-party libraries, delegate ex
 - `pnpm run test` -- all client, server, and Storybook unit tests
 - `pnpm exec vitest run --project server` -- server unit tests only
 - `pnpm run test:e2e` -- CI-tier E2E tests
-- `pnpm run test:release` -- release-tier E2E tests (CI runs them only on PRs to `production`)
+- `pnpm run test:release` -- release-tier E2E tests (CI runs both tiers only in the full suite at production deploys)
 - `pnpm run db:seed` -- populate DB with test data (idempotent, safe to re-run)
 - `pnpm loadtest --profile smoke|sustained-10|burst-100|contention` -- load tests (fixtures: `pnpm loadtest:setup` / `pnpm loadtest:cleanup`; runbook: `docs/LOAD_TESTING.md`)
 
 ## Deployment
 
-- Production deploys are automatic once green: the `dev` → `production` PR must pass `checks / required`, which there includes the release tier; the push to `production` re-runs checks for the exact SHA, applies pending migrations, requires EXACT, then runs `wrangler deploy`, with no manual approval. Schema changes follow expand → migrate → deploy → contract, enforced by `pnpm check:migrations`. Runbook: `docs/DEPLOYMENT.md`.
+- Production deploys are automatic once green: the `dev` → `production` PR must pass the lean `checks / required` gate; the push to `production` runs the full suite (both Playwright tiers) for the exact SHA, applies pending migrations, requires EXACT, then runs `wrangler deploy`, with no manual approval. Schema changes follow expand → migrate → deploy → contract, enforced by `pnpm check:migrations`. Runbook: `docs/DEPLOYMENT.md`.
 - Every `dev` push auto-deploys to https://staging.prejemesi.cz (production snapshot, migrations auto-applied, no email). Runbook: `docs/STAGING.md`.
 - Record any manual release step or later contract step your change needs in `RELEASE_NEXT.md`; `/deploy-to-production` works through it.
 
 ## Git Workflow
 
-- Branch model: feature PRs → `dev` (default branch); releases via PR `dev` → `production` (merge auto-deploys). `master` was deleted — do not recreate. `production` enforces the `checks` gate for admins too, so a red `dev` CI or release tier blocks releases.
+- Branch model: feature PRs → `dev` (default branch); releases via PR `dev` → `production` (merge auto-deploys). `master` was deleted — do not recreate. `production` enforces the `checks` gate for admins too, and a red full suite blocks the deploy.
 - For verified branch-delete-only pushes, use `git push --no-verify origin --delete ...` unless the user explicitly wants hooks run.
 
 ## Database

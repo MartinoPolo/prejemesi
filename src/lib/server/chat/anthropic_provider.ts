@@ -1,22 +1,63 @@
 import * as v from 'valibot';
 import { serverSentEventData } from '$lib/modules/chat/server_sent_events.js';
 import {
+	CHAT_BROWSE_TOOL,
+	CHAT_TOOL_SUMMARY,
+	CHAT_WEB_TOOL,
+	type ChatToolError,
+	type ChatToolSummary,
+	type ChatWebToolName,
+} from '$lib/modules/chat/types.js';
+import {
 	CHAT_BLOCK,
 	CHAT_MODEL_EVENT,
 	CHAT_STOP_REASON,
 	ChatProviderError,
-	type ChatContentBlock,
+	type ChatModelContentBlock,
 	type ChatModelEvent,
 	type ChatModelProvider,
 	type ChatModelRequest,
+	type ChatModelTool,
 	type ChatStopReason,
 } from './chat_model.js';
+import { urlsInText } from './browse_page.js';
+import { debugInputText, truncatedDebugText } from './chat_tool_outcome.js';
 
 export const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
-const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search' } as const;
-/** Bounds what one response may spend on searches. */
-const WEB_SEARCH_MAX_USES = 5;
+/** Bounds what one response may spend on each web tool. */
+const WEB_TOOL_MAX_USES = 5;
+/** Bounds how much of one fetched page enters the context. */
+const WEB_FETCH_MAX_CONTENT_TOKENS = 20_000;
+/**
+ * The provider's web tools, in basic versions: newer ones filter results through code execution,
+ * which the chat does not use. Web fetch counts addresses in client tool results as in the
+ * conversation, but the model writes gift data, which persists, so only `browse_page` results (page
+ * text third-party sites wrote) count, as in `conversationUrls`.
+ */
+function webTools(tools: readonly ChatModelTool[]) {
+	const offersBrowsePage = tools.some((tool) => tool.name === CHAT_BROWSE_TOOL);
+	return [
+		{ type: 'web_search_20250305', name: CHAT_WEB_TOOL.search, max_uses: WEB_TOOL_MAX_USES },
+		{
+			type: 'web_fetch_20250910',
+			name: CHAT_WEB_TOOL.fetch,
+			max_uses: WEB_TOOL_MAX_USES,
+			max_content_tokens: WEB_FETCH_MAX_CONTENT_TOKENS,
+			url_sources: {
+				client_tool_results: offersBrowsePage
+					? { type: 'only', tools: [{ type: 'tool_reference', name: CHAT_BROWSE_TOOL }] }
+					: { type: 'none' },
+			},
+		},
+	];
+}
+
+/** The input field holding what a web tool started on: the search query or the page URL. */
+const WEB_TOOL_QUERY_FIELDS: Readonly<Record<ChatWebToolName, string>> = {
+	[CHAT_WEB_TOOL.search]: 'query',
+	[CHAT_WEB_TOOL.fetch]: 'url',
+};
 
 /** Rate limits, server errors and 529 (overloaded) pass; other failures are the request's own fault. */
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504, 529]);
@@ -36,7 +77,7 @@ export interface AnthropicProviderOptions {
 	fetch?: typeof fetch;
 }
 
-function anthropicContent(block: ChatContentBlock): Record<string, unknown> {
+function anthropicContent(block: ChatModelContentBlock): Record<string, unknown> {
 	switch (block.type) {
 		case CHAT_BLOCK.text:
 			return { type: 'text', text: block.text };
@@ -69,7 +110,7 @@ export function anthropicRequestBody(model: string, request: ChatModelRequest) {
 				description: tool.description,
 				input_schema: tool.inputSchema,
 			})),
-			{ ...WEB_SEARCH_TOOL, max_uses: WEB_SEARCH_MAX_USES },
+			...webTools(request.tools),
 		],
 	};
 }
@@ -82,6 +123,7 @@ const StreamEventSchema = v.variant('type', [
 			type: v.string(),
 			id: v.optional(v.string()),
 			name: v.optional(v.string()),
+			content: v.optional(v.unknown()),
 		}),
 	}),
 	v.object({
@@ -109,6 +151,19 @@ const StreamEventSchema = v.variant('type', [
 
 type StreamEvent = v.InferOutput<typeof StreamEventSchema>;
 
+/** A web search or fetch result names its page; an error result has no `url` and is skipped. */
+const WebResultSchema = v.looseObject({ type: v.string(), url: v.optional(v.string()) });
+/** The page a fetch result read, as a document: plain text, or an encoded PDF naming no address. */
+const FetchedTextDocumentSchema = v.looseObject({
+	source: v.looseObject({ type: v.literal('text'), data: v.string() }),
+});
+/** A fetch result that read a text page; an encoded PDF has no character count to report. */
+const FetchResultSchema = v.looseObject({ content: FetchedTextDocumentSchema });
+const WEB_RESULT_BLOCK_ITEM_TYPES: Readonly<Record<string, string>> = {
+	web_search_tool_result: 'web_search_result',
+	web_fetch_tool_result: 'web_fetch_result',
+};
+
 function parseStreamEvent(data: string): StreamEvent | null {
 	let json: unknown;
 	try {
@@ -121,15 +176,10 @@ function parseStreamEvent(data: string): StreamEvent | null {
 	return parsed.success ? parsed.output : null;
 }
 
-const OPEN_BLOCK_KIND = { tool: 'tool', webSearch: 'webSearch' } as const;
-
 /** A content block still streaming: a tool call's input arrives as JSON fragments. */
-interface OpenToolBlock {
-	kind: (typeof OPEN_BLOCK_KIND)[keyof typeof OPEN_BLOCK_KIND];
-	id: string;
-	name: string;
-	inputJson: string;
-}
+type OpenToolBlock =
+	| { kind: 'tool'; id: string; name: string; inputJson: string }
+	| { kind: 'webTool'; id: string; name: ChatWebToolName; inputJson: string };
 
 function parseToolInput(inputJson: string): unknown {
 	if (inputJson.trim() === '') {
@@ -142,13 +192,16 @@ function parseToolInput(inputJson: string): unknown {
 	}
 }
 
-function webSearchQuery(input: unknown): string | null {
-	return typeof input === 'object' &&
-		input !== null &&
-		'query' in input &&
-		typeof input.query === 'string'
-		? input.query
-		: null;
+function isWebToolName(name: string): name is ChatWebToolName {
+	return Object.hasOwn(WEB_TOOL_QUERY_FIELDS, name);
+}
+
+function webToolQuery(name: ChatWebToolName, input: unknown): string | null {
+	if (typeof input !== 'object' || input === null) {
+		return null;
+	}
+	const query: unknown = Reflect.get(input, WEB_TOOL_QUERY_FIELDS[name]);
+	return typeof query === 'string' ? query : null;
 }
 
 async function failureFor(response: Response): Promise<ChatProviderError> {
@@ -159,7 +212,7 @@ async function failureFor(response: Response): Promise<ChatProviderError> {
 	);
 }
 
-/** The Anthropic Messages API with the provider's own web search. */
+/** The Anthropic Messages API with the provider's own web search and page fetch. */
 export function createAnthropicProvider(options: AnthropicProviderOptions): ChatModelProvider {
 	const fetchModel = options.fetch ?? fetch;
 	return {
@@ -184,17 +237,88 @@ export function createAnthropicProvider(options: AnthropicProviderOptions): Chat
 
 type StreamEventOf<Type extends StreamEvent['type']> = Extract<StreamEvent, { type: Type }>;
 
-const OPEN_BLOCK_KINDS: Readonly<Record<string, OpenToolBlock['kind']>> = {
-	tool_use: OPEN_BLOCK_KIND.tool,
-	server_tool_use: OPEN_BLOCK_KIND.webSearch,
-};
-
+/** Server tools the adapter does not know (a future addition) stay closed and are skipped. */
 function openedBlock(event: StreamEventOf<'content_block_start'>): OpenToolBlock | null {
 	const { content_block: block } = event;
-	const kind = OPEN_BLOCK_KINDS[block.type];
-	return kind === undefined
-		? null
-		: { kind, id: block.id ?? '', name: block.name ?? '', inputJson: '' };
+	const name = block.name ?? '';
+	if (block.type === 'tool_use') {
+		return { kind: 'tool', id: block.id ?? '', name, inputJson: '' };
+	}
+	if (block.type === 'server_tool_use' && isWebToolName(name)) {
+		return { kind: 'webTool', id: block.id ?? '', name, inputJson: '' };
+	}
+	return null;
+}
+
+/** The addresses written in the text of the page a fetch result read. */
+function urlsInFetchedText(result: v.InferOutput<typeof WebResultSchema>): string[] {
+	const document = v.safeParse(FetchedTextDocumentSchema, result['content']);
+	return document.success ? [...urlsInText(document.output.source.data)] : [];
+}
+
+/**
+ * The page addresses of a web search or fetch result block, which arrives whole at its start: a
+ * search result holds a list of pages, a fetch result the one page it read and the addresses in its
+ * text.
+ */
+function webSourcesEvent(event: StreamEventOf<'content_block_start'>): ChatModelEvent | null {
+	const { content_block: block } = event;
+	const itemType = WEB_RESULT_BLOCK_ITEM_TYPES[block.type];
+	if (itemType === undefined) {
+		return null;
+	}
+	const items = Array.isArray(block.content) ? block.content : [block.content];
+	const urls = items.flatMap((item) => {
+		const parsed = v.safeParse(WebResultSchema, item);
+		return parsed.success && parsed.output.type === itemType && parsed.output.url !== undefined
+			? [parsed.output.url, ...urlsInFetchedText(parsed.output)]
+			: [];
+	});
+	return urls.length === 0 ? null : { type: CHAT_MODEL_EVENT.webSources, urls };
+}
+
+/** A failed web tool's result is one error object naming its code, such as `url_not_accessible`. */
+const WebToolErrorSchema = v.looseObject({
+	type: v.pipe(v.string(), v.endsWith('_error')),
+	error_code: v.string(),
+});
+
+function webResultSummary(
+	block: StreamEventOf<'content_block_start'>['content_block'],
+): ChatToolSummary | null {
+	if (block.type === 'web_search_tool_result') {
+		return Array.isArray(block.content)
+			? { kind: CHAT_TOOL_SUMMARY.searchResults, count: block.content.length }
+			: null;
+	}
+	const fetched = v.safeParse(FetchResultSchema, block.content);
+	return fetched.success
+		? {
+				kind: CHAT_TOOL_SUMMARY.page,
+				characters: fetched.output.content.source.data.length,
+				truncated: false,
+			}
+		: null;
+}
+
+/** How a web search or fetch went: its result block names the call it answers. */
+function webToolResultEvent(event: StreamEventOf<'content_block_start'>): ChatModelEvent | null {
+	const { content_block: block } = event;
+	const toolUseId = block['tool_use_id'];
+	if (WEB_RESULT_BLOCK_ITEM_TYPES[block.type] === undefined || typeof toolUseId !== 'string') {
+		return null;
+	}
+	const failure = v.safeParse(WebToolErrorSchema, block.content);
+	const error: ChatToolError | null = failure.success
+		? { code: failure.output.error_code, message: null }
+		: null;
+	return {
+		type: CHAT_MODEL_EVENT.webToolResult,
+		id: toolUseId,
+		error,
+		summary: error === null ? webResultSummary(block) : null,
+		debugResult: truncatedDebugText(JSON.stringify(block.content ?? null)),
+	};
 }
 
 /** A text delta becomes an event; a tool input fragment extends its open block. */
@@ -220,9 +344,15 @@ function closedBlockEvent(open: OpenToolBlock | undefined): ChatModelEvent | nul
 		return null;
 	}
 	const input = parseToolInput(open.inputJson);
-	return open.kind === OPEN_BLOCK_KIND.tool
+	return open.kind === 'tool'
 		? { type: CHAT_MODEL_EVENT.toolCall, id: open.id, name: open.name, input }
-		: { type: CHAT_MODEL_EVENT.webSearch, query: webSearchQuery(input) };
+		: {
+				type: CHAT_MODEL_EVENT.webTool,
+				id: open.id,
+				name: open.name,
+				query: webToolQuery(open.name, input),
+				debugInput: debugInputText(input),
+			};
 }
 
 function streamFailure(event: StreamEventOf<'error'>): ChatProviderError {
@@ -238,20 +368,21 @@ async function* modelEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Ch
 	let stopReason: ChatStopReason | null = null;
 	for await (const data of serverSentEventData(body)) {
 		const event = parseStreamEvent(data);
-		let modelEvent: ChatModelEvent | null = null;
+		let blockEvents: (ChatModelEvent | null)[] = [];
 		switch (event?.type) {
 			case 'content_block_start': {
 				const opened = openedBlock(event);
 				if (opened !== null) {
 					openBlocks.set(event.index, opened);
 				}
+				blockEvents = [webSourcesEvent(event), webToolResultEvent(event)];
 				break;
 			}
 			case 'content_block_delta':
-				modelEvent = deltaEvent(event, openBlocks);
+				blockEvents = [deltaEvent(event, openBlocks)];
 				break;
 			case 'content_block_stop':
-				modelEvent = closedBlockEvent(openBlocks.get(event.index));
+				blockEvents = [closedBlockEvent(openBlocks.get(event.index))];
 				openBlocks.delete(event.index);
 				break;
 			case 'message_delta':
@@ -262,8 +393,10 @@ async function* modelEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Ch
 			default:
 				break;
 		}
-		if (modelEvent !== null) {
-			yield modelEvent;
+		for (const modelEvent of blockEvents) {
+			if (modelEvent !== null) {
+				yield modelEvent;
+			}
 		}
 	}
 	if (stopReason === null) {

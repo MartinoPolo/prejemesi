@@ -167,6 +167,11 @@ function buildDemoGift(
 		myReservationId: null,
 		myReservationPurchasedAt: null,
 		myReservationQuantity: 0,
+		myReservationOnLinkedCopy: false,
+		reservedOnLinkedCopiesCount: 0,
+		linkedCopies: [],
+		linkGroupKind: null,
+		sharedWith: [],
 	};
 }
 
@@ -280,5 +285,8 @@ export function toRecipientView(gift: GiftForVisitor): GiftForRecipient {
 		prioritySortOrder: gift.prioritySortOrder,
 		categoryIds: gift.categoryIds,
 		categories: gift.categories,
+		linkedCopies: gift.linkedCopies,
+		linkGroupKind: gift.linkGroupKind,
+		sharedWith: gift.sharedWith,
 	};
 }

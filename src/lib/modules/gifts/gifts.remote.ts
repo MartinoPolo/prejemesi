@@ -18,6 +18,7 @@ import {
 	createGiftOperation,
 	deleteGiftOperation,
 	markGiftReceivedOperation,
+	unlinkGiftOperation,
 	updateGiftOperation,
 } from '$lib/server/operations/gift_mutation_operations.js';
 import {
@@ -26,6 +27,10 @@ import {
 	reorderGiftsOperation,
 } from '$lib/server/operations/gift_bulk_operations.js';
 import {
+	readGiftShareDestinationsOperation,
+	shareGiftsOperation,
+} from '$lib/server/operations/gift_share_operations.js';
+import {
 	CreateGiftInputSchema,
 	UpdateGiftInputSchema,
 	ReorderGiftsInputSchema,
@@ -33,7 +38,7 @@ import {
 	BulkUpdateGiftsInputSchema,
 	GIFT_GROUPING_OPTIONS,
 } from './types.js';
-import { BulkCopyGiftsInputSchema } from './gift_bulk_copy.js';
+import { BulkCopyGiftsInputSchema, MAX_BULK_COPY_GIFTS } from './gift_bulk_copy.js';
 import { isBulkCategoryAction } from './gift_bulk_update.js';
 import { getGiftCategories } from '$lib/modules/gift-categories/gift_category_queries.remote.js';
 
@@ -138,26 +143,40 @@ export const markGiftReceived = guardedCommand(
 	},
 );
 
-/** Eligible non-archived destinations managed by the current actor. */
+/** Stops a gift syncing with its linked copies on the recipient's other wishlists. */
+export const unlinkGift = guardedCommand(unlinkGiftOperation.input, async ({ user }, input) => {
+	const { wishlistShortId } = await executeOperation(
+		userInterfaceActor(user),
+		unlinkGiftOperation,
+		input,
+	);
+	await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+});
+
+/** Eligible non-archived destinations managed by the current actor for the selected gifts. */
 export const getBulkCopyDestinations = guardedQueryWithArgs(
-	v.string(),
-	({ user }, sourceWishlistId) =>
-		executeOperation(userInterfaceActor(user), readBulkCopyDestinationsOperation, {
-			sourceWishlistId,
-		}),
+	v.strictObject({
+		sourceWishlistId: v.string(),
+		giftIds: v.pipe(v.array(v.string()), v.minLength(1), v.maxLength(MAX_BULK_COPY_GIFTS)),
+	}),
+	({ user }, input) =>
+		executeOperation(userInterfaceActor(user), readBulkCopyDestinationsOperation, input),
 );
 
 export const bulkCopyGifts = guardedCommand(BulkCopyGiftsInputSchema, async ({ user }, input) => {
 	try {
-		const { createdIds, removedSourceIds, destinationShortId, sourceShortId } =
+		const { createdIds, linkedIds, removedSourceIds, destinationShortId, sourceShortId } =
 			await executeOperation(userInterfaceActor(user), bulkCopyGiftsOperation, input);
 		singleFlightRefresh(getGiftsByWishlistShortId, destinationShortId);
 		singleFlightRefresh(getGiftCategories, input.destinationWishlistId);
-		if (removedSourceIds.length > 0) {
+		// Linked sources now list their new copies.
+		if (removedSourceIds.length > 0 || linkedIds.length > 0) {
 			singleFlightRefresh(getGiftsByWishlistShortId, sourceShortId);
+		}
+		if (removedSourceIds.length > 0) {
 			singleFlightRefresh(getGiftCategories, input.sourceWishlistId);
 		}
-		return { createdIds, removedSourceIds };
+		return { createdIds, linkedIds, removedSourceIds };
 	} catch (thrown) {
 		if (isHttpError(thrown)) {
 			throw thrown;
@@ -165,6 +184,29 @@ export const bulkCopyGifts = guardedCommand(BulkCopyGiftsInputSchema, async ({ u
 		console.error('[Bulk gift copy] failed', thrown);
 		error(500, SERVER_ERROR.BULK_COPY_FAILED);
 	}
+});
+
+/** Lists the current actor may share the given gifts to (issue #737). */
+export const getGiftShareDestinations = guardedQueryWithArgs(
+	readGiftShareDestinationsOperation.input,
+	({ user }, input) =>
+		executeOperation(userInterfaceActor(user), readGiftShareDestinationsOperation, input),
+);
+
+/** Shares gifts with other recipients' lists; every list of each gift then lists the others. */
+export const shareGifts = guardedCommand(shareGiftsOperation.input, async ({ user }, input) => {
+	const { createdIds, affectedWishlistShortIds } = await executeOperation(
+		userInterfaceActor(user),
+		shareGiftsOperation,
+		input,
+	);
+	for (const wishlistShortId of affectedWishlistShortIds) {
+		singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+	}
+	for (const wishlistId of input.wishlistIds) {
+		singleFlightRefresh(getGiftCategories, wishlistId);
+	}
+	return { createdIds };
 });
 
 /** Fetch priority levels for a wishlist */

@@ -4,13 +4,7 @@ description: Install dependencies and browsers, then migrate and seed the job's 
 runs:
     using: composite
     steps:
-        - uses: pnpm/action-setup@v4
-        - uses: actions/setup-node@v4
-          with:
-              node-version: 22
-              cache: pnpm
-        - shell: bash
-          run: pnpm install --frozen-lockfile
+        - uses: ./.github/actions/setup-project
         - shell: bash
           run: pnpm exec playwright install --with-deps chrome chromium
         # Apply the committed migrations (production path) instead of

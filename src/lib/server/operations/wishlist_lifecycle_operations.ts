@@ -32,7 +32,12 @@ import {
 	resolveRevertAccess,
 	type CancelledReserver,
 } from './wishlist_revert.js';
-import { giftImagesColumn } from './gift_gallery.js';
+import { deleteUnreferencedGiftImagesBestEffort, giftImagesColumn } from './gift_gallery.js';
+import {
+	leaveLinkGroup,
+	loadGroupedGiftRowsOnWishlist,
+	lockLinkedCopies,
+} from './gift_link_group.js';
 import { galleryImageKeys } from '$lib/modules/gifts/gift_images.js';
 
 const WishlistLifecycleInputSchema = v.strictObject({ wishlistId: v.string() });
@@ -127,10 +132,10 @@ export const revertWishlistToDraftOperation = defineOperation({
 			{ lock: true },
 		);
 		const access = { role, wishlistRow, isAppAdministrator: context.actor.isAppAdministrator };
-		const { capability, hasReservations } = await resolveRevertAccess(
-			context.transaction,
-			access,
-		);
+		const { capability, hasReservations } = await resolveRevertAccess(context.transaction, {
+			...access,
+			userId: context.actor.userId,
+		});
 		assertRevertAllowed(capability, access);
 		if (hasReservations) {
 			const cancelledReservers = await cancelActiveReservations(context, input.wishlistId);
@@ -195,6 +200,14 @@ export const deleteWishlistOperation = defineOperation({
 	exposure: OPERATION_EXPOSURE.humanOnly,
 	input: DeleteWishlistInputSchema,
 	async run(context, input) {
+		// Linked and shared gifts leave their groups with the list, so their other rows are locked first.
+		const groupedGiftIdsBeforeLock = (
+			await loadGroupedGiftRowsOnWishlist(context.transaction, input.wishlistId)
+		).map((groupedGift) => groupedGift.id);
+		await lockLinkedCopies(context.transaction, groupedGiftIdsBeforeLock, {
+			wishlistIds: [input.wishlistId],
+			heldWishlistLocks: context.heldWishlistLocks,
+		});
 		const { wishlistRow } = await requireWishlistManagement(
 			context.transaction,
 			context.actor.userId,
@@ -211,17 +224,36 @@ export const deleteWishlistOperation = defineOperation({
 		if (input.onlyIfEmpty === true && giftImageRows.length > 0) {
 			return { wishlistShortId: wishlistRow.shortId, deleted: false };
 		}
+		const groupedGiftRows = await loadGroupedGiftRowsOnWishlist(
+			context.transaction,
+			input.wishlistId,
+		);
+		if (
+			groupedGiftRows.some(
+				(groupedGift) => !groupedGiftIdsBeforeLock.includes(groupedGift.id),
+			)
+		) {
+			error(409, SERVER_ERROR.CONFLICT);
+		}
+		// The gift stays linked or shared on its remaining lists.
+		for (const groupedGift of groupedGiftRows) {
+			await leaveLinkGroup(context.transaction, groupedGift);
+		}
 		await context.transaction
 			.update(wishlist)
 			.set({ deletedAt: context.now, updatedAt: context.now })
 			.where(eq(wishlist.id, input.wishlistId));
-		// The list's own and its gifts' uploaded images become unreachable with it.
+		// The list's own and its gifts' uploaded images become unreachable with it, except the
+		// uploads its gifts share with linked copies on other lists.
 		const unreachableImageKeys = [
 			wishlistRow.imageKey,
 			wishlistBackgroundImageKey(wishlistRow.background),
-			...giftImageRows.flatMap((row) => galleryImageKeys(row.images)),
 		];
-		context.deferEffect(() => deleteObjectsBestEffort(unreachableImageKeys));
+		const releasedGiftImageKeys = giftImageRows.flatMap((row) => galleryImageKeys(row.images));
+		context.deferEffect(async () => {
+			await deleteObjectsBestEffort(unreachableImageKeys);
+			await deleteUnreferencedGiftImagesBestEffort(releasedGiftImageKeys);
+		});
 		return { wishlistShortId: wishlistRow.shortId, deleted: true };
 	},
 });

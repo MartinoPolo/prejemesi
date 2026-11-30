@@ -59,6 +59,24 @@ export const SERVER_ERROR = {
 	// Once a list was shared its recipient may only copy: reserved gifts left behind by a move
 	// would reveal reservations.
 	BULK_COPY_RECIPIENT_CANNOT_MOVE: 'BULK_COPY_RECIPIENT_CANNOT_MOVE',
+	// A copy links only to a list of one of its gift's recipients that holds no row of the gift yet
+	// (issues #742, #754).
+	BULK_COPY_LINK_NOT_ALLOWED: 'BULK_COPY_LINK_NOT_ALLOWED',
+	// Linking a copy into a group with several recipients needs management of every list of it.
+	BULK_COPY_LINK_NOT_MANAGER: 'BULK_COPY_LINK_NOT_MANAGER',
+	// Unlinking a gift that has no linked copies (issue #742).
+	GIFT_NOT_LINKED: 'GIFT_NOT_LINKED',
+	// Sharing a gift across recipients (issue #737) needs management of every list of its group.
+	GIFT_SHARE_NOT_MANAGER: 'GIFT_SHARE_NOT_MANAGER',
+	// Each newly shared list needs a recipient the gift does not have yet.
+	GIFT_SHARE_SAME_RECIPIENT: 'GIFT_SHARE_SAME_RECIPIENT',
+	GIFT_SHARE_DESTINATION_UNAVAILABLE: 'GIFT_SHARE_DESTINATION_UNAVAILABLE',
+	// A recipient's last row of a shared gift leaves its list by being deleted, never by unlinking.
+	SHARED_GIFT_CANNOT_UNLINK: 'SHARED_GIFT_CANNOT_UNLINK',
+	// A shared gift's row with its own reservation stays in the group; správci learn why.
+	SHARED_GIFT_UNLINK_RESERVED: 'SHARED_GIFT_UNLINK_RESERVED',
+	// A recipient of a shared gift never unlinks its rows; worded so it reveals no reservation.
+	SHARED_GIFT_UNLINK_ASK_MANAGER: 'SHARED_GIFT_UNLINK_ASK_MANAGER',
 	GIFT_PRIORITY_WISHLIST_MISMATCH: 'GIFT_PRIORITY_WISHLIST_MISMATCH',
 	INVALID_PRICE_RANGE: 'INVALID_PRICE_RANGE',
 	GIFT_CATEGORY_NOT_FOUND: 'GIFT_CATEGORY_NOT_FOUND',

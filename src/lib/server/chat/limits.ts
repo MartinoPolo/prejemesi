@@ -12,23 +12,24 @@ export const CHAT_LIMITS = {
 	/** Model responses within one turn: each tool round trip is one. */
 	modelCallsPerTurn: 8,
 	maxOutputTokens: 4096,
-	/** The most recent stored messages the model sees again on each turn. */
+	/** The most recent stored messages a model reads again on each turn; web tool records add none. */
 	contextMessages: 40,
 	turnTimeoutMs: 120_000,
 } as const;
 
 /**
- * The chat runner's timing. The Workers Free plan bounds CPU per invocation, so a turn's stream
- * and the runner's claim each hold one request for a short window only, polling the database.
+ * The chat runner's timing. The Workers Free plan bounds CPU per invocation, so one request
+ * queries the database only a few times: a claim tries once, and a turn's stream polls for a short
+ * window before handing over to a continuation.
  */
 export const CHAT_RUNNER_LIMITS = {
 	/** How long one turn response relays events before handing over to a continuation. */
-	relayWindowMs: 20_000,
+	relayWindowMs: 4_000,
 	relayPollIntervalMs: 1_500,
-	/** How long one claim request waits for a pending job. */
-	claimWindowMs: 20_000,
-	claimPollIntervalMs: 2_000,
-	/** A job nobody claimed by then finds the runner offline. */
+	/**
+	 * A job nobody claimed by then finds the runner offline. An idle runner claims again after
+	 * `idleClaimIntervalMs` in scripts/chat_runner.mjs, which limits.test.ts keeps within this.
+	 */
 	runnerOfflineMs: 30_000,
 	/** The runner reports at least this often while Claude Code works. */
 	heartbeatTimeoutMs: 90_000,
@@ -37,6 +38,10 @@ export const CHAT_RUNNER_LIMITS = {
 	textEventMaxLength: 20_000,
 	/** A reported web search's query or page address. */
 	queryMaxLength: 2_000,
+	/** A reported tool error's message. */
+	toolErrorMaxLength: 500,
+	/** Each of a reported tool's raw input and result, for the owner's debug view. */
+	debugTextMaxLength: 2_000,
 } as const;
 
 export type ChatRunnerLimits = { [Limit in keyof typeof CHAT_RUNNER_LIMITS]: number };

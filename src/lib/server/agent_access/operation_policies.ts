@@ -9,6 +9,7 @@ import {
 	projectAgentAccessibleWishlists,
 	projectAgentBulkCopyDestinations,
 	projectAgentGiftRow,
+	projectAgentShareDestinations,
 	projectAgentWishlist,
 	projectAgentWishlistGifts,
 	projectAgentWishlistRow,
@@ -208,6 +209,7 @@ export const AGENT_OPERATION_POLICIES: AgentOperationPolicies = {
 		projectOutput: (output, grant) =>
 			projectAgentWishlistGifts(output, {
 				includeReserverNames: hasAgentScope(grant, AGENT_SCOPE.reservationsIdentities),
+				allowedWishlistIds: grant.wishlistIds,
 			}),
 	}),
 	readBulkCopyDestinations: agentOperation({
@@ -216,6 +218,14 @@ export const AGENT_OPERATION_POLICIES: AgentOperationPolicies = {
 		targets: byWishlistId((input) => input.sourceWishlistId),
 		projectOutput: (output, grant) =>
 			projectAgentBulkCopyDestinations(output, grant.wishlistIds),
+	}),
+	readGiftShareDestinations: agentOperation({
+		summary:
+			'Lists the wishlists of other recipients the given gifts can be shared with, with each recipient’s name and image.',
+		scope: AGENT_SCOPE.read,
+		targets: (input) =>
+			input.giftIds.map((giftId) => ({ kind: TARGET_KIND.linkGroupOfGiftId, id: giftId })),
+		projectOutput: (output, grant) => projectAgentShareDestinations(output, grant.wishlistIds),
 	}),
 	readPriorityLevels: agentOperation({
 		summary: 'Lists the priority levels of a wishlist.',
@@ -293,6 +303,13 @@ export const AGENT_OPERATION_POLICIES: AgentOperationPolicies = {
 		targets: byGiftId((input) => input.giftId),
 		projectOutput: projectGiftChange,
 	}),
+	unlinkGift: agentOperation({
+		summary:
+			'Unlinks a gift from its linked copies on the recipient’s other wishlists, which then stop syncing.',
+		scope: AGENT_SCOPE.giftsWrite,
+		targets: byGiftId((input) => input.giftId),
+		projectOutput: projectWishlistShortId,
+	}),
 	reorderGifts: agentOperation({
 		summary: 'Sets the manual order of the gifts of a wishlist.',
 		scope: AGENT_SCOPE.giftsWrite,
@@ -313,7 +330,7 @@ export const AGENT_OPERATION_POLICIES: AgentOperationPolicies = {
 	// copied sources deletes gifts, which needs the user's confirmation like `deleteGift`.
 	bulkCopyGifts: agentOperation({
 		summary:
-			'Copies gifts to another wishlist, optionally removing the unreserved sources, which needs confirmation.',
+			'Copies gifts to another wishlist, optionally removing the unreserved sources, which needs confirmation. Copies to a wishlist of the same recipient stay linked with their sources unless linkCopies is false.',
 		scope: AGENT_SCOPE.giftsWrite,
 		targets: (input) => [
 			{ kind: TARGET_KIND.wishlistId, id: input.sourceWishlistId },
@@ -322,7 +339,28 @@ export const AGENT_OPERATION_POLICIES: AgentOperationPolicies = {
 		confirmation: confirmedDependingOnInput((input) => input.removeUnreservedSources === true),
 		projectOutput: (output) => ({
 			createdIds: output.createdIds,
+			linkedIds: output.linkedIds,
 			destinationShortId: output.destinationShortId,
+		}),
+	}),
+	// Every list taking part, those a gift is already shared with included, must be within reach.
+	shareGifts: agentOperation({
+		summary:
+			'Shares gifts with wishlists of other recipients, or adds wishlists to gifts shared already: each wishlist gets its own row of the gift, reserved, received and edited once for all. Needs management of every participating wishlist.',
+		scope: AGENT_SCOPE.giftsWrite,
+		targets: (input) => [
+			...input.giftIds.flatMap((giftId) => [
+				{ kind: TARGET_KIND.giftId, id: giftId },
+				{ kind: TARGET_KIND.linkGroupOfGiftId, id: giftId },
+			]),
+			...input.wishlistIds.map((wishlistId) => ({
+				kind: TARGET_KIND.wishlistId,
+				id: wishlistId,
+			})),
+		],
+		projectOutput: (output) => ({
+			createdIds: output.createdIds,
+			wishlistShortIds: output.affectedWishlistShortIds,
 		}),
 	}),
 	undoGiftRevisionBatch: agentOperation({
