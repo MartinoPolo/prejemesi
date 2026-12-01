@@ -5,12 +5,16 @@ import { overwriteGetLocale } from '$lib/paraglide/runtime.js';
 
 const mocks = vi.hoisted(() => ({
 	setReservationPurchased: vi.fn(),
+	getGiftsByWishlistShortId: vi.fn(),
 	toastSuccess: vi.fn(),
 	toastError: vi.fn(),
 }));
 
 vi.mock('$lib/modules/reservations/reservations.remote.js', () => ({
 	setReservationPurchased: mocks.setReservationPurchased,
+}));
+vi.mock('$lib/modules/gifts/gifts.remote.js', () => ({
+	getGiftsByWishlistShortId: mocks.getGiftsByWishlistShortId,
 }));
 vi.mock('$lib/components/base/toast/index.js', () => ({
 	toastSuccess: mocks.toastSuccess,
@@ -177,6 +181,29 @@ describe('PurchasedToggle', () => {
 			.element(screen.getByRole('button', { name: 'Označit jako koupené' }))
 			.toHaveAttribute('aria-pressed', 'false');
 	});
+
+	it.each([
+		{ onLinkedCopy: true, refreshedQueries: [[mocks.getGiftsByWishlistShortId]] },
+		{ onLinkedCopy: false, refreshedQueries: [] },
+	])(
+		'refreshes every list of the group only for a reservation on a linked copy ($onLinkedCopy)',
+		async ({ onLinkedCopy, refreshedQueries }) => {
+			const updates = vi.fn();
+			mocks.setReservationPurchased.mockImplementation(() => {
+				const command = Promise.resolve();
+				updates.mockReturnValue(command);
+				return Object.assign(command, { updates });
+			});
+			const screen = await render(PurchasedToggleTestHost, {
+				gift: makeGift({ myReservationOnLinkedCopy: onLinkedCopy }),
+			});
+
+			await screen.getByRole('button', { name: 'Označit jako koupené' }).click();
+
+			await expect.poll(() => mocks.toastSuccess.mock.calls.length).toBe(1);
+			expect(updates.mock.calls).toEqual(refreshedQueries);
+		},
+	);
 
 	it('rolls back the optimistic direction and reports an error when saving fails', async () => {
 		mocks.setReservationPurchased.mockRejectedValue(new Error('failed'));
