@@ -1,0 +1,111 @@
+name: Backup (production)
+
+# Nightly encrypted dump of the production database and a copy of the image bucket into the
+# private `prejemesi-backups` R2 bucket, whose lifecycle rule expires old dumps.
+# Runbook, setup and restore: docs/BACKUPS.md.
+#
+# Requires, in the `backup` environment (branch policy: `dev` only, where schedules run):
+# the BACKUP_DATABASE_URL secret (direct Neon URL of the read-only backup role), the
+# BACKUP_R2_ACCESS_KEY_ID / BACKUP_R2_SECRET_ACCESS_KEY secrets (read & write on the backup
+# bucket only), the IMAGES_R2_ACCESS_KEY_ID / IMAGES_R2_SECRET_ACCESS_KEY secrets (read only
+# on the image bucket), and the BACKUP_PUBLIC_KEY variable; plus the CLOUDFLARE_ACCOUNT_ID
+# repository variable. Each credential is given only to the step that uses it.
+
+on:
+    schedule:
+        - cron: '17 2 * * *'
+    workflow_dispatch:
+
+concurrency:
+    group: backup-production
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    backup:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        environment: backup
+        env:
+            BACKUP_BUCKET: prejemesi-backups
+            IMAGE_BUCKET: prejemesi-images
+            # Must be at least the production server's major version, or pg_dump refuses.
+            POSTGRES_CLIENT_MAJOR_VERSION: 17
+            # Fingerprint of the PostgreSQL apt repository signing key (ACCC4CF8).
+            PGDG_KEY_FINGERPRINT: B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+            AWS_DEFAULT_REGION: auto
+            AWS_ENDPOINT_URL: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+            # R2 rejects the checksum headers newer AWS CLI versions send by default.
+            AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+            AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+        steps:
+            - name: Check configuration
+              env:
+                  CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+                  BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+                  BACKUP_PUBLIC_KEY: ${{ vars.BACKUP_PUBLIC_KEY }}
+                  BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+                  BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+                  IMAGES_R2_ACCESS_KEY_ID: ${{ secrets.IMAGES_R2_ACCESS_KEY_ID }}
+                  IMAGES_R2_SECRET_ACCESS_KEY: ${{ secrets.IMAGES_R2_SECRET_ACCESS_KEY }}
+              run: |
+                  for variable in CLOUDFLARE_ACCOUNT_ID BACKUP_DATABASE_URL BACKUP_PUBLIC_KEY \
+                    BACKUP_R2_ACCESS_KEY_ID BACKUP_R2_SECRET_ACCESS_KEY IMAGES_R2_ACCESS_KEY_ID IMAGES_R2_SECRET_ACCESS_KEY; do
+                    if [ -z "${!variable}" ]; then
+                      echo "$variable is not configured; see docs/BACKUPS.md." >&2
+                      exit 1
+                    fi
+                  done
+                  # Logs are public; connection errors would otherwise name the host and role.
+                  database_url="${BACKUP_DATABASE_URL#*://}"
+                  database_credentials="${database_url%%@*}"
+                  database_host="${database_url#*@}"
+                  echo "::add-mask::${database_credentials%%:*}"
+                  echo "::add-mask::${database_credentials#*:}"
+                  echo "::add-mask::${database_host%%[:/?]*}"
+            - uses: actions/checkout@v4
+            # The runner image ships an older PostgreSQL client than the production server.
+            - name: Install PostgreSQL client
+              run: |
+                  key_file="$RUNNER_TEMP/pgdg.asc"
+                  curl --fail --silent --show-error --max-time 60 --output "$key_file" \
+                    https://www.postgresql.org/media/keys/ACCC4CF8.asc
+                  key_fingerprint="$(gpg --show-keys --with-colons "$key_file" | awk -F: '/^fpr/ { print $10; exit }')"
+                  if [ "$key_fingerprint" != "$PGDG_KEY_FINGERPRINT" ]; then
+                    echo "Unexpected PostgreSQL apt key fingerprint: $key_fingerprint" >&2
+                    exit 1
+                  fi
+                  sudo install -d /usr/share/postgresql-common/pgdg
+                  sudo install -m 644 "$key_file" /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+                  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+                    | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+                  sudo apt-get update -qq
+                  sudo apt-get install -y -qq "postgresql-client-$POSTGRES_CLIENT_MAJOR_VERSION"
+                  echo "/usr/lib/postgresql/$POSTGRES_CLIENT_MAJOR_VERSION/bin" >> "$GITHUB_PATH"
+            - name: Dump and encrypt the database
+              env:
+                  DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+                  BACKUP_PUBLIC_KEY: ${{ vars.BACKUP_PUBLIC_KEY }}
+              run: |
+                  printf '%s\n' "$BACKUP_PUBLIC_KEY" > "$RUNNER_TEMP/backup-public-key.asc"
+                  BACKUP_PUBLIC_KEY_FILE="$RUNNER_TEMP/backup-public-key.asc" \
+                    bash scripts/backup-database.sh "$RUNNER_TEMP/database.dump.gpg"
+            # Downloading with a read-only token keeps write access to production images out
+            # of this workflow.
+            - name: Download images
+              env:
+                  AWS_ACCESS_KEY_ID: ${{ secrets.IMAGES_R2_ACCESS_KEY_ID }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.IMAGES_R2_SECRET_ACCESS_KEY }}
+              run: aws s3 sync --only-show-errors "s3://$IMAGE_BUCKET" "$RUNNER_TEMP/images"
+            - name: Upload the database dump and images
+              env:
+                  AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+              run: |
+                  object_key="database/$(date -u +%Y/%m/%Y-%m-%dT%H%M%SZ).dump.gpg"
+                  aws s3 cp --no-progress "$RUNNER_TEMP/database.dump.gpg" "s3://$BACKUP_BUCKET/$object_key"
+                  echo "Uploaded \`$object_key\`." >> "$GITHUB_STEP_SUMMARY"
+                  # Without --delete, images removed from production stay recoverable here.
+                  aws s3 sync --only-show-errors --size-only "$RUNNER_TEMP/images" "s3://$BACKUP_BUCKET/images/"

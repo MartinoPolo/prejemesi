@@ -28,6 +28,7 @@ The workflows are shaped to fit the 2,000 monthly Actions minutes of a private r
 - The lean gate is one job, so it pays setup and rounding once.
 - The full suite, the expensive part, runs once per release instead of on every PR and `dev` push.
 - `dev` pushes that touch only docs, tests, designs or CI-only workflows skip the staging deploy.
+- The nightly backup (`backup.yml`, [BACKUPS.md](BACKUPS.md)) is one short job.
 
 Measure usage from the run and job timings (`gh api repos/MartinoPolo/prejemesi/actions/runs/<id>/jobs`) before adding jobs or triggers.
 
@@ -47,7 +48,7 @@ The deploy job runs in the GitHub `production` environment (**Settings → Envir
 
 ```bash
 gh api -X PUT repos/MartinoPolo/prejemesi/environments/production \
-  --input .github/production-environment.json
+  --input .github/deployment-environment.json
 gh api -X POST repos/MartinoPolo/prejemesi/environments/production/deployment-branch-policies \
   -f name=production -f type=branch
 gh api repos/MartinoPolo/prejemesi/environments/production \
