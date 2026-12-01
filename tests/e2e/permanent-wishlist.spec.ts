@@ -1,8 +1,7 @@
-import postgres from 'postgres';
 import { test, expect, type Page } from '@playwright/test';
 import * as m from '../../src/lib/paraglide/messages.js';
 import { createTestUser } from './fixtures/test-data.js';
-import { localDatabaseUrl } from './fixtures/local-database.js';
+import { expireShareGrace } from './fixtures/local-database.js';
 import {
 	registerAndGetPage,
 	registerViaApi,
@@ -24,33 +23,6 @@ import {
 	selectionCount,
 	waitForToast,
 } from './wishlist-gift-actions.helpers.js';
-
-/**
- * Moves the share and the gifts' creation into the past so the post-share grace has closed,
- * instead of waiting out the real grace window.
- */
-async function expireShareGrace(wishlistPath: string): Promise<void> {
-	const shortId = wishlistPath.split('/').at(-1);
-	const database = postgres(
-		localDatabaseUrl('The permanent wishlist spec rewrites share timestamps'),
-		{ max: 1, connect_timeout: 5 },
-	);
-	try {
-		const sharedWishlists = await database<{ id: string }[]>`
-			update wishlist set shared_at = now() - interval '10 minutes'
-			where short_id = ${shortId ?? ''} and shared_at is not null
-			returning id
-		`;
-		expect(sharedWishlists).toHaveLength(1);
-		const backdatedGifts = await database`
-			update gift set created_at = now() - interval '20 minutes'
-			where wishlist_id = ${sharedWishlists[0]!.id}
-		`;
-		expect(backdatedGifts.count).toBeGreaterThan(0);
-	} finally {
-		await database.end({ timeout: 5 });
-	}
-}
 
 /** Creates a permanent wishlist for the creator, or, given a recipient name, one they only manage. */
 async function createPermanentWishlistAndNavigate(

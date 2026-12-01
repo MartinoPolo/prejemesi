@@ -1,5 +1,6 @@
 import { devices, expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
+import { expireShareGrace } from '../e2e/fixtures/local-database.js';
 import { createTestUser } from '../e2e/fixtures/test-data.js';
 import {
 	loginViaApi,
@@ -11,6 +12,7 @@ import {
 	addGift,
 	createWishlistAndNavigate,
 	openGiftImageFraming,
+	shareWishlist,
 	uploadGiftEditorImage,
 	waitForDialogMotionToSettle,
 	waitForDialogOverlayRemoval,
@@ -20,9 +22,10 @@ import { SEED_PASSWORD } from '../../src/lib/server/db/seed_credentials.js';
 import { createTouchInput } from './interaction/support/touch.js';
 
 // Issue #706: the gift editor's main screen and framing step fit a 85dvh desktop dialog without
-// scrolling and keep one height, and phones get a compact header with a one-row footer. A new
-// account owns the editable gift; the seeded shared gift with a full gallery is opened read-only
-// and never saved.
+// scrolling and keep one height, and phones get a compact header with a one-row footer. Only the
+// optional link-group sections after Kategorie may scroll the main screen. New accounts own the
+// edited gifts and have no other recipient's list, so no „Společně s“ field appears for them; the
+// seeded gift with a full gallery is opened read-only and never saved.
 const SAMPLE_IMAGE_PATH = fileURLToPath(
 	new URL('../e2e/fixtures/sample-image.jpg', import.meta.url),
 );
@@ -37,10 +40,26 @@ const DIALOG_HEIGHT_SHARE = 0.85;
 /** Overlay scrollbars take no layout gutter but still paint over the scroller's right edge. */
 const OVERLAY_SCROLLBAR_WIDTH_PX = 8;
 const PIXEL_TOLERANCE = 1;
+/** Manages lists of other recipients, so his editor shows the „Společně s“ field. */
 const SEEDED_OWNER = { email: 'martin@test.cz', password: SEED_PASSWORD };
 const SEEDED_WISHLIST_PATH = '/w/xmas2026';
-/** Shared, so its quantity is locked, and it holds a full gallery. */
-const FULL_GALLERY_GIFT = 'PlayStation 5';
+/** On a shared list past its full-edit grace, so its quantity is locked; holds a full gallery. */
+const SEEDED_FULL_GALLERY_GIFT = 'PlayStation 5';
+/** Short like the seeded gift, so the preview card title stays on one line. */
+const FULL_GALLERY_GIFT_NAME = 'Herní konzole';
+const FULL_GALLERY_SECOND_LINK = 'https://www.example.org/jiny-obchod/darek';
+
+interface FullGalleryGift {
+	owner: { email: string; password: string };
+	wishlistPath: string;
+	giftName: string;
+}
+
+const SEEDED_FULL_GALLERY: FullGalleryGift = {
+	owner: SEEDED_OWNER,
+	wishlistPath: SEEDED_WISHLIST_PATH,
+	giftName: SEEDED_FULL_GALLERY_GIFT,
+};
 
 interface Box {
 	left: number;
@@ -80,20 +99,61 @@ async function openEditor(page: Page, giftName: string): Promise<Locator> {
 	return dialog;
 }
 
-/** Opens the seeded full-gallery gift's editor in a fresh context; the caller closes the page. */
+/**
+ * A new account's gift with two links, a category and a full gallery on a shared list whose
+ * full-edit grace has closed, so its name, description and quantity are locked like the seeded one.
+ */
+async function createSharedFullGalleryGift(
+	browser: Browser,
+	request: Parameters<typeof registerAndGetPage>[1],
+	baseURL: string,
+): Promise<FullGalleryGift> {
+	const owner = createTestUser('gift-editor-full-gallery');
+	const page = await registerAndGetPage(browser, request, baseURL, owner);
+	try {
+		await page.setViewportSize(DESKTOP);
+		const wishlistPath = await createWishlistAndNavigate(page, 'Sdílený seznam s galerií');
+		await addGift(page, FULL_GALLERY_GIFT_NAME, {
+			description: 'Popis dárku, ke kterému po sdílení přibývají jen doplňky.',
+			price: '1290',
+			primaryLink: GIFT_LINK,
+			category: 'Knihy',
+		});
+		const dialog = await openEditor(page, FULL_GALLERY_GIFT_NAME);
+		await dialog.getByTestId('gift-link-paste').fill(FULL_GALLERY_SECOND_LINK);
+		await dialog.getByTestId('gift-link-paste').press('Enter');
+		for (let imageCount = 0; imageCount < MAX_GIFT_IMAGES; imageCount += 1) {
+			await uploadGiftEditorImage(page, dialog, SAMPLE_IMAGE_PATH);
+		}
+		await dialog
+			.getByTestId('gift-editor-footer')
+			.getByRole('button', { name: 'Uložit', exact: true })
+			.click();
+		await expect(dialog).not.toBeVisible({ timeout: 10_000 });
+		await waitForDialogOverlayRemoval(page);
+		await shareWishlist(page);
+		await expireShareGrace(wishlistPath);
+		return { owner, wishlistPath, giftName: FULL_GALLERY_GIFT_NAME };
+	} finally {
+		await page.context().close();
+	}
+}
+
+/** Opens a full-gallery gift's editor in a fresh context; the caller closes the page. */
 async function openFullGalleryEditor(
 	browser: Browser,
 	baseURL: string,
 	request: Parameters<typeof loginViaApi>[0],
 	contextOptions: Parameters<Browser['newContext']>[0],
+	{ owner, wishlistPath, giftName }: FullGalleryGift = SEEDED_FULL_GALLERY,
 ): Promise<{ page: Page; dialog: Locator }> {
-	const cookies = await loginViaApi(request, baseURL, SEEDED_OWNER);
+	const cookies = await loginViaApi(request, baseURL, owner);
 	const context = await browser.newContext({ ...contextOptions, baseURL });
 	await context.addCookies(parseCookiesForContext(cookies, baseURL));
 	const page = await context.newPage();
-	await page.goto(SEEDED_WISHLIST_PATH, { waitUntil: 'domcontentloaded' });
+	await page.goto(wishlistPath, { waitUntil: 'domcontentloaded' });
 	await waitForAppHydration(page);
-	const dialog = await openEditor(page, FULL_GALLERY_GIFT);
+	const dialog = await openEditor(page, giftName);
 	await expect(
 		dialog.locator('[data-gift-image-tile]'),
 		'the seeded gift fills the gallery',
@@ -395,9 +455,14 @@ test.describe('gift editor layout (issue #706)', () => {
 		request,
 		baseURL,
 	}) => {
-		const desktop = await openFullGalleryEditor(browser, baseURL!, request, {
-			viewport: DESKTOP,
-		});
+		const fullGalleryGift = await createSharedFullGalleryGift(browser, request, baseURL!);
+		const desktop = await openFullGalleryEditor(
+			browser,
+			baseURL!,
+			request,
+			{ viewport: DESKTOP },
+			fullGalleryGift,
+		);
 		try {
 			await expectScreenFits(desktop.dialog, DESKTOP, 'the full-gallery main screen');
 			const mainHeight = await expectDesktopDialogHeight(
@@ -415,10 +480,13 @@ test.describe('gift editor layout (issue #706)', () => {
 			await desktop.page.context().close();
 		}
 
-		const phone = await openFullGalleryEditor(browser, baseURL!, request, {
-			...devices['Pixel 7'],
-			viewport: PHONE,
-		});
+		const phone = await openFullGalleryEditor(
+			browser,
+			baseURL!,
+			request,
+			{ ...devices['Pixel 7'], viewport: PHONE },
+			fullGalleryGift,
+		);
 		try {
 			await phone.dialog.getByTestId('gift-image-edit-entry').scrollIntoViewIfNeeded();
 			const framingStep = await openGiftImageFraming(phone.dialog);
@@ -426,6 +494,51 @@ test.describe('gift editor layout (issue #706)', () => {
 			await expectPhoneFramingFits(phone.dialog, framingStep);
 		} finally {
 			await phone.page.context().close();
+		}
+	});
+
+	test('the optional „Společně s“ field follows Kategorie and scrolls into the desktop main screen', async ({
+		browser,
+		request,
+		baseURL,
+	}) => {
+		const { page, dialog } = await openFullGalleryEditor(browser, baseURL!, request, {
+			viewport: DESKTOP,
+		});
+		try {
+			const sharedField = dialog.getByTestId('gift-shared-field');
+			await expect(sharedField, 'Martin manages lists of other recipients').toBeVisible();
+			const body = dialog.getByTestId('gift-detail-body');
+			expect(await body.evaluate((element) => element.scrollTop)).toBe(0);
+			const firstScreen = await boxOf(body);
+			expectInside(
+				await boxOf(dialog.getByTestId('gift-category-field')),
+				firstScreen,
+				'the fields through Kategorie fit the first screen',
+			);
+			expectInside(
+				await boxOf(dialog.getByTestId('gift-image-column')),
+				firstScreen,
+				'the image rail fits the first screen',
+			);
+
+			await sharedField.scrollIntoViewIfNeeded();
+			expect(
+				await body.evaluate((element) => element.scrollTop),
+				'the body scrolls to the field',
+			).toBeGreaterThan(0);
+			expectInside(
+				await boxOf(sharedField),
+				await boxOf(body),
+				'the field is reachable inside the body',
+			);
+			expectInside(
+				await boxOf(dialog.getByTestId('gift-editor-footer')),
+				viewportBox(DESKTOP),
+				'the footer stays inside the viewport',
+			);
+		} finally {
+			await page.context().close();
 		}
 	});
 
