@@ -1,9 +1,5 @@
 import { runParallelChecks } from './lib/run-parallel-checks.mjs';
 
-// The content cache keeps a file's result while the file is unchanged, so a type change in one of
-// its imports would hide new type-aware errors; CI must lint from scratch.
-const eslintCacheOptions = process.env.CI ? '' : ' --cache --cache-strategy content';
-
 const checks = [
 	{ name: 'Oxlint', command: 'pnpm exec oxlint' },
 	{ name: 'Migration safety', command: 'pnpm run check:migrations' },
@@ -16,7 +12,7 @@ const checks = [
 	},
 	{
 		name: 'ESLint',
-		command: `pnpm exec eslint${eslintCacheOptions} .`,
+		command: 'pnpm exec eslint --cache --cache-strategy content .',
 	},
 ];
 

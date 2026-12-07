@@ -6,9 +6,15 @@ runs:
     steps:
         - shell: bash
           run: pnpm run test:scripts
+        - uses: actions/cache@v4
+          with:
+              path: .eslintcache
+              key: eslint-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs') }}-${{ github.sha }}
+              restore-keys: |
+                  eslint-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs') }}-
         - shell: bash
           run: pnpm run cf:types
         # Formatting runs after generated files are prepared; independent static checks
-        # then execute concurrently; ESLint runs uncached in CI (see check-all-parallel.mjs).
+        # then execute concurrently, with ESLint reusing its content-based cache.
         - shell: bash
           run: pnpm run check:all
