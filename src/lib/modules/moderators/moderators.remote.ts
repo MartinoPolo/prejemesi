@@ -70,8 +70,8 @@ export const selfPromoteToModerator = guardedCommand(
 		);
 		// Single-flight refresh (issue #108, REQ-3/4): self-promotion changes both the
 		// header flag and the gift shaping (counts become visible) on the open page.
-		singleFlightRefresh(getWishlistByShortId, wishlistShortId);
-		singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+		await singleFlightRefresh(getWishlistByShortId, wishlistShortId);
+		await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
 		return { success: true };
 	},
 );

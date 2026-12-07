@@ -26,7 +26,7 @@ function animation() {
 }
 
 describe('identity layout motion', () => {
-	it('does not FLIP zero-size, inserted, or removed gift identities', () => {
+	it('does not FLIP zero-size, inserted, or removed gift identities', async () => {
 		const animate = vi.fn(() => animation());
 		const motion = createIdentityLayoutMotion({ reducedMotion: () => false });
 		const stable = gift('stable');
@@ -49,14 +49,14 @@ describe('identity layout motion', () => {
 		});
 		const inserted = gift('inserted', { left: 200, top: 200, x: 200, y: 200 });
 		Object.defineProperty(inserted, 'animate', { value: animate });
-		motion.play(before, document.body);
+		await motion.play(before, document.body);
 
 		expect(animate).not.toHaveBeenCalled();
 		motion.destroy();
 		document.body.replaceChildren();
 	});
 
-	it('FLIPs a positive-size stable identity from real top-left coordinates', () => {
+	it('FLIPs a positive-size stable identity from real top-left coordinates', async () => {
 		const element = gift('origin', { left: 0, top: 0, x: 0, y: 0 });
 		const animate = vi.fn(() => animation());
 		Object.defineProperty(element, 'animate', { value: animate });
@@ -72,7 +72,7 @@ describe('identity layout motion', () => {
 			bottom: 140,
 		});
 
-		motion.play(before, document.body);
+		await motion.play(before, document.body);
 
 		expect(animate).toHaveBeenCalledWith(
 			[{ transform: 'translate(-30px, -40px)' }, { transform: 'translate(0, 0)' }],
@@ -185,7 +185,7 @@ describe('identity layout motion', () => {
 		document.body.replaceChildren();
 	});
 
-	it('caps long-list rectangle reads and animations while excluding changed identities', () => {
+	it('caps long-list rectangle reads and animations while excluding changed identities', async () => {
 		const animate = vi.fn(() => animation());
 		const elements = Array.from({ length: LAYOUT_GIFT_MOTION_LIMIT + 100 }, (_, index) => {
 			const element = gift(`gift-${index}`);
@@ -218,7 +218,7 @@ describe('identity layout motion', () => {
 			});
 		}
 
-		motion.play(before, document.body);
+		await motion.play(before, document.body);
 
 		const rectangleReads = [...elements, inserted].reduce(
 			(total, element) => total + vi.mocked(element.getBoundingClientRect).mock.calls.length,
@@ -232,7 +232,7 @@ describe('identity layout motion', () => {
 		document.body.replaceChildren();
 	});
 
-	it('FLIPs a stable visible identity whose coordinates changed over 280 ms', () => {
+	it('FLIPs a stable visible identity whose coordinates changed over 280 ms', async () => {
 		const element = gift('stable');
 		const animate = vi.fn(() => animation());
 		Object.defineProperty(element, 'animate', { value: animate });
@@ -248,7 +248,7 @@ describe('identity layout motion', () => {
 			bottom: 170,
 		});
 
-		motion.play(before, document.body);
+		await motion.play(before, document.body);
 
 		expect(animate).toHaveBeenCalledWith(
 			[{ transform: 'translate(-30px, -60px)' }, { transform: 'translate(0, 0)' }],
@@ -258,7 +258,7 @@ describe('identity layout motion', () => {
 		document.body.replaceChildren();
 	});
 
-	it('cancels an active run before capturing a rapid replacement run', () => {
+	it('cancels an active run before capturing a rapid replacement run', async () => {
 		const element = gift('stable');
 		const activeAnimation = animation();
 		Object.defineProperty(element, 'animate', { value: vi.fn(() => activeAnimation) });
@@ -270,7 +270,7 @@ describe('identity layout motion', () => {
 			x: 30,
 			right: 130,
 		});
-		motion.play(before, document.body);
+		await motion.play(before, document.body);
 
 		motion.capture(document.body);
 
@@ -298,7 +298,7 @@ describe('identity layout motion', () => {
 		document.body.replaceChildren();
 	});
 
-	it('applies reduced-motion changes without starting layout or transform animations', () => {
+	it('applies reduced-motion changes without starting layout or transform animations', async () => {
 		const toolbar = document.createElement('div');
 		toolbar.dataset.filterToolbar = '';
 		document.body.append(toolbar);
@@ -326,14 +326,14 @@ describe('identity layout motion', () => {
 			right: 150,
 		});
 
-		motion.play(before, document.body, toolbar);
+		await motion.play(before, document.body, toolbar);
 
 		expect(animate).not.toHaveBeenCalled();
 		motion.destroy();
 		document.body.replaceChildren();
 	});
 
-	it('interpolates the measured toolbar heights over 240 ms', () => {
+	it('interpolates the measured toolbar heights over 240 ms', async () => {
 		const toolbar = document.createElement('div');
 		document.body.append(toolbar);
 		const animate = vi.fn(() => animation());
@@ -357,7 +357,7 @@ describe('identity layout motion', () => {
 			height: 80,
 		});
 
-		motion.play(before, document.body, toolbar);
+		await motion.play(before, document.body, toolbar);
 
 		expect(animate).toHaveBeenCalledWith(
 			[

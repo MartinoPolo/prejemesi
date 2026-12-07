@@ -101,7 +101,8 @@
 	// The viewer is the dialog content's direct child. Measuring that parent while attaching sets
 	// the nested insets before the first paint, unlike a bound dialog ref that arrives a frame later.
 	function nestInsideDialogBorder(viewerRoot: HTMLElement) {
-		return restingShadowNesting(viewerRoot, viewerRoot.parentElement ?? viewerRoot).destroy;
+		const nesting = restingShadowNesting(viewerRoot, viewerRoot.parentElement ?? viewerRoot);
+		return () => nesting.destroy();
 	}
 </script>
 

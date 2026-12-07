@@ -135,14 +135,14 @@ test.describe('connecting an app through OAuth consent', () => {
 		const code = callback?.searchParams.get('code');
 		expect(code).toBeTruthy();
 
-		const tokenResponse = await app.post(`${baseURL}/api/auth/oauth2/token`, {
+		const tokenResponse = await app.post(`${baseURL!}/api/auth/oauth2/token`, {
 			form: {
 				grant_type: 'authorization_code',
 				code: code!,
 				redirect_uri: REDIRECT_URI,
 				client_id: authorization.clientId,
 				code_verifier: authorization.verifier,
-				resource: `${baseURL}/mcp`,
+				resource: `${baseURL!}/mcp`,
 			},
 		});
 		expect(tokenResponse.ok()).toBe(true);

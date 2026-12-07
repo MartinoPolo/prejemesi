@@ -37,7 +37,7 @@ export interface MutationOperationContext {
 	readonly dryRun: boolean;
 	/** Wishlists the batch locked before its first step, which a step need not lock again. */
 	readonly heldWishlistLocks: HeldWishlistLocks;
-	recordGiftRevisions(changes: readonly GiftRevisionChange[]): void;
+	readonly recordGiftRevisions: (changes: readonly GiftRevisionChange[]) => void;
 	/** Coalesced into at most one notification per reserver after the batch commits. */
 	noteReservedGiftEdits(edits: readonly ReservedGiftEdit[]): void;
 	/** Runs only after the batch commits; never on dry run or failure. */

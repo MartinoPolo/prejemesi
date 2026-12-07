@@ -113,7 +113,7 @@ export async function waitForGiftAnimationsToSettle(page: Page) {
 
 export async function box(locator: Locator) {
 	const value = await locator.boundingBox();
-	expect(value, `Expected ${locator} to have a bounding box`).not.toBeNull();
+	expect(value, `Expected ${locator.toString()} to have a bounding box`).not.toBeNull();
 	return value!;
 }
 

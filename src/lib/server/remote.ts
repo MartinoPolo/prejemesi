@@ -2,6 +2,7 @@ import { getRequestEvent, query, command } from '$app/server';
 import { error } from '@sveltejs/kit';
 import type { User, Session } from 'better-auth';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
+import { reportOperationalFailure } from '$lib/observability/operational_failures.js';
 import { AUTHENTICATION_REQUIRED_MESSAGE } from '$lib/server/operations/actor.js';
 
 interface AuthContext {
@@ -110,6 +111,9 @@ interface RefreshableQueryResult {
  *
  * No-ops outside a remote request (SSR, unit tests), mirroring SvelteKit's own
  * rule that refreshed data can only ride back on a command/form response.
+ *
+ * Never rejects: callers run it after their write committed, so a refresh
+ * failure is reported as an operational failure instead of failing the command.
  */
 export async function singleFlightRefresh<TArg>(
 	queryFunction: (arg: TArg) => RefreshableQueryResult,
@@ -123,5 +127,9 @@ export async function singleFlightRefresh<TArg>(
 		return;
 	}
 
-	return (queryFunction as (arg?: TArg) => RefreshableQueryResult)(arg[0]).refresh();
+	try {
+		await (queryFunction as (arg?: TArg) => RefreshableQueryResult)(arg[0]).refresh();
+	} catch {
+		reportOperationalFailure('database', 'single_flight_refresh_failed');
+	}
 }

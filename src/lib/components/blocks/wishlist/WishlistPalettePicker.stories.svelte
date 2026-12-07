@@ -27,11 +27,11 @@
 		// Clicking the second swatch fires onchange, which updates the controlled
 		// `value` and re-renders selection onto the clicked swatch only.
 		await userEvent.click(swatches[1]);
-		await waitFor(() => {
+		await waitFor(async () => {
 			const updatedSwatches = getPaletteSwatches(canvasElement);
-			expect(updatedSwatches[1]).toHaveAttribute('aria-pressed', 'true');
-			expect(updatedSwatches[0]).toHaveAttribute('aria-pressed', 'false');
-			expect(
+			await expect(updatedSwatches[1]).toHaveAttribute('aria-pressed', 'true');
+			await expect(updatedSwatches[0]).toHaveAttribute('aria-pressed', 'false');
+			await expect(
 				updatedSwatches.filter((swatch) => swatch.getAttribute('aria-pressed') === 'true'),
 			).toHaveLength(1);
 		});

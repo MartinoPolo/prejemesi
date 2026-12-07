@@ -23,9 +23,9 @@
 		await expect(items[2]).toHaveAttribute('aria-checked', 'false');
 
 		await userEvent.click(items[1]);
-		await waitFor(() => {
-			expect(items[0]).toHaveAttribute('aria-checked', 'false');
-			expect(items[1]).toHaveAttribute('aria-checked', 'true');
+		await waitFor(async () => {
+			await expect(items[0]).toHaveAttribute('aria-checked', 'false');
+			await expect(items[1]).toHaveAttribute('aria-checked', 'true');
 		});
 	};
 
@@ -36,20 +36,20 @@
 		const items = groupCanvas.getAllByRole('button');
 
 		await userEvent.click(items[0]);
-		await waitFor(() => {
-			expect(items[0]).toHaveAttribute('aria-pressed', 'true');
+		await waitFor(async () => {
+			await expect(items[0]).toHaveAttribute('aria-pressed', 'true');
 		});
 
 		await userEvent.click(items[1]);
-		await waitFor(() => {
-			expect(items[0]).toHaveAttribute('aria-pressed', 'true');
-			expect(items[1]).toHaveAttribute('aria-pressed', 'true');
+		await waitFor(async () => {
+			await expect(items[0]).toHaveAttribute('aria-pressed', 'true');
+			await expect(items[1]).toHaveAttribute('aria-pressed', 'true');
 		});
 
 		await userEvent.click(items[0]);
-		await waitFor(() => {
-			expect(items[0]).toHaveAttribute('aria-pressed', 'false');
-			expect(items[1]).toHaveAttribute('aria-pressed', 'true');
+		await waitFor(async () => {
+			await expect(items[0]).toHaveAttribute('aria-pressed', 'false');
+			await expect(items[1]).toHaveAttribute('aria-pressed', 'true');
 		});
 	};
 
@@ -71,19 +71,19 @@
 		await expect(items[0]).toHaveFocus();
 
 		await userEvent.keyboard('{ArrowRight}');
-		await waitFor(() => {
-			expect(items[1]).toHaveFocus();
+		await waitFor(async () => {
+			await expect(items[1]).toHaveFocus();
 		});
 
 		await userEvent.keyboard('{ArrowRight}');
-		await waitFor(() => {
-			expect(items[2]).toHaveFocus();
+		await waitFor(async () => {
+			await expect(items[2]).toHaveFocus();
 		});
 
 		// Loop back to first
 		await userEvent.keyboard('{ArrowRight}');
-		await waitFor(() => {
-			expect(items[0]).toHaveFocus();
+		await waitFor(async () => {
+			await expect(items[0]).toHaveFocus();
 		});
 	};
 </script>

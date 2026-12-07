@@ -2,6 +2,7 @@ import '../../../../app.css';
 import { render } from 'vitest-browser-svelte';
 import { describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages.js';
+import { tick } from 'svelte';
 
 const { changePasswordMock } = vi.hoisted(() => ({ changePasswordMock: vi.fn() }));
 vi.mock('$lib/auth_client.js', () => ({
@@ -23,7 +24,8 @@ describe('SettingsSecuritySection password controls', () => {
 		const confirmInput = confirm.element() as HTMLInputElement;
 		const confirmField = confirmInput.closest('[data-slot="field"]')!;
 		const reveal = confirmField.querySelector('button') as HTMLButtonElement;
-		await reveal.click();
+		reveal.click();
+		await tick();
 		await expect.element(confirm).toHaveAttribute('type', 'text');
 
 		await screen.getByRole('button', { name: m.settings_change_password() }).click();

@@ -82,7 +82,7 @@ describe('client observability hook', () => {
 		const earlyError = new Error('before Sentry');
 		const hooks = await import('./hooks.client.js');
 		listeners.get('error')?.({ error: earlyError });
-		hooks.init();
+		await hooks.init();
 
 		expect(sentry.init).not.toHaveBeenCalled();
 		listeners.get('load')?.({});
@@ -116,7 +116,7 @@ describe('client observability hook', () => {
 			requestIdleCallback: (callback: () => void) => (idle.push(callback), idle.length),
 		});
 		const hooks = await import('./hooks.client.js');
-		hooks.init();
+		await hooks.init();
 		idle.shift()?.();
 		await vi.waitFor(() => expect(sentry.init).toHaveBeenCalledOnce());
 		await vi.waitFor(() => expect(idle).toHaveLength(1));
@@ -143,7 +143,7 @@ describe('client observability hook', () => {
 			requestIdleCallback: (callback: () => void) => (idle.push(callback), idle.length),
 		});
 		const hooks = await import('./hooks.client.js');
-		hooks.init();
+		await hooks.init();
 		idle.shift()?.();
 		await vi.waitFor(() => expect(sentry.init).toHaveBeenCalledOnce());
 		expect(sentry.replayIntegration).not.toHaveBeenCalled();
@@ -166,7 +166,7 @@ describe('client observability hook', () => {
 			requestIdleCallback: (callback: () => void) => (idle.push(callback), idle.length),
 		});
 		const hooks = await import('./hooks.client.js');
-		hooks.init();
+		await hooks.init();
 		idle.shift()?.();
 		await vi.waitFor(() => expect(sentry.init).toHaveBeenCalledOnce());
 		idle.shift()?.();

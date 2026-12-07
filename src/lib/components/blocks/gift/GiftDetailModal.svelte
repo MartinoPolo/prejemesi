@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { guardPageUnload } from '$lib/utils/page_unload_guard.js';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import * as m from '$lib/paraglide/messages.js';
 	import * as Dialog from '$lib/components/base/dialog/index.js';
@@ -216,17 +217,7 @@
 		});
 	});
 
-	onMount(() => {
-		const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-			if (!open || readOnly || (!formDirty && !mutationPending)) {
-				return;
-			}
-			event.preventDefault();
-			event.returnValue = true;
-		};
-		window.addEventListener('beforeunload', handleBeforeUnload);
-		return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-	});
+	onMount(() => guardPageUnload(() => open && !readOnly && (formDirty || mutationPending)));
 
 	$effect(() => {
 		const nextIdentity = `${mode}:${gift?.id ?? 'new'}`;

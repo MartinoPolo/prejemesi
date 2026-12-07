@@ -152,9 +152,9 @@
 							intent="outline"
 							disabled={followChangePending}
 							aria-busy={followChangePending || undefined}
-							onclick={(e) => {
+							onclick={async (e) => {
 								e.preventDefault();
-								handleRefollow(wishlistItem.id);
+								await handleRefollow(wishlistItem.id);
 							}}
 						>
 							{m.wishlist_detail_refollow()}
@@ -165,9 +165,9 @@
 							intent="ghost"
 							disabled={followChangePending}
 							aria-busy={followChangePending || undefined}
-							onclick={(e) => {
+							onclick={async (e) => {
 								e.preventDefault();
-								handleUnfollow(wishlistItem.id);
+								await handleUnfollow(wishlistItem.id);
 							}}
 						>
 							{m.wishlist_detail_unfollow()}

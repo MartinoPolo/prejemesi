@@ -86,9 +86,10 @@ export function createOwnRolePrimitives(currentUserId: string) {
 			totalGifts: liveGiftCountSql(),
 		},
 		predicate: eq(wishlist.recipientUserId, currentUserId),
-		map(row: WishlistRow & { totalGifts: unknown }): MyWishlist {
-			return { ...mapWishlist(row), totalGifts: Number(row.totalGifts) };
-		},
+		map: (row: WishlistRow & { totalGifts: unknown }): MyWishlist => ({
+			...mapWishlist(row),
+			totalGifts: Number(row.totalGifts),
+		}),
 	};
 }
 
@@ -105,20 +106,18 @@ export function createModeratedRolePrimitives(currentUserId: string) {
 			eq(moderatorAssignment.userId, currentUserId),
 			isNull(moderatorAssignment.deletedAt),
 		),
-		map(
+		map: (
 			row: WishlistRow & {
 				recipientDisplayName: string;
 				totalGifts: unknown;
 				reservedGifts: unknown;
 			},
-		): ModeratedWishlist {
-			return {
-				...mapWishlist(row),
-				recipientDisplayName: row.recipientDisplayName,
-				totalGifts: Number(row.totalGifts),
-				reservedGifts: Number(row.reservedGifts),
-			};
-		},
+		): ModeratedWishlist => ({
+			...mapWishlist(row),
+			recipientDisplayName: row.recipientDisplayName,
+			totalGifts: Number(row.totalGifts),
+			reservedGifts: Number(row.reservedGifts),
+		}),
 	};
 }
 
@@ -159,7 +158,7 @@ export function createFollowedRolePrimitives(database: Database, currentUserId: 
 			eq(wishlistFollower.userId, currentUserId),
 			or(isNull(wishlist.recipientUserId), ne(wishlist.recipientUserId, currentUserId)),
 		),
-		map(
+		map: (
 			row: WishlistRow & {
 				recipientDisplayName: string;
 				availableGifts: unknown;
@@ -167,15 +166,13 @@ export function createFollowedRolePrimitives(database: Database, currentUserId: 
 				myPurchased: unknown;
 				unfollowedAt: Date | null;
 			},
-		): FollowedWishlist {
-			return {
-				...mapWishlist(row),
-				recipientDisplayName: row.recipientDisplayName,
-				availableGifts: Number(row.availableGifts),
-				myReservations: Number(row.myReservations),
-				myPurchased: Number(row.myPurchased),
-				unfollowedAt: row.unfollowedAt,
-			};
-		},
+		): FollowedWishlist => ({
+			...mapWishlist(row),
+			recipientDisplayName: row.recipientDisplayName,
+			availableGifts: Number(row.availableGifts),
+			myReservations: Number(row.myReservations),
+			myPurchased: Number(row.myPurchased),
+			unfollowedAt: row.unfollowedAt,
+		}),
 	};
 }

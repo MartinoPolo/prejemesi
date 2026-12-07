@@ -44,14 +44,13 @@ type PostgresClient = ReturnType<typeof postgres>;
  * trips are not counted.
  */
 function withQueryTiming<TQuery extends PromiseLike<unknown>>(query: TQuery): TQuery {
-	const originalThen = query.then;
+	const originalThen = query.then.bind(query);
 	let timedResult: PromiseLike<unknown> | undefined;
 	const timedThen: PromiseLike<unknown>['then'] = (onFulfilled, onRejected) => {
 		if (timedResult === undefined) {
 			const startedAt = performance.now();
 			const recordQuery = () => recordDatabaseQuery(performance.now() - startedAt);
-			timedResult = originalThen.call(
-				query,
+			timedResult = originalThen(
 				(rows) => {
 					recordQuery();
 					return rows;

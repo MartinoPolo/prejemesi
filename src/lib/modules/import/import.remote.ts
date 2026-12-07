@@ -90,8 +90,8 @@ export const importGifts = guardedCommand(ImportGiftsInputSchema, async ({ user 
 		input,
 	);
 	if (outcome.status === 'created' && outcome.gifts.length > 0) {
-		singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
-		singleFlightRefresh(getGiftCategories, input.wishlistId);
+		await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+		await singleFlightRefresh(getGiftCategories, input.wishlistId);
 	}
 	return outcome;
 });

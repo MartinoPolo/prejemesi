@@ -8,6 +8,7 @@ import * as m from '$lib/paraglide/messages.js';
 import type { GiftForVisitor } from '$lib/modules/gifts/types.js';
 import { IMAGE_FIT_MODES, type ImageMetadata } from '$lib/modules/images/index.js';
 import { createPixelAssertions } from '../../../../../tests/helpers/pixel-assertions.mjs';
+import { tick } from 'svelte';
 
 const { expectPixelsNear, expectPixelsAtMost } = createPixelAssertions(expect);
 vi.mock('$env/dynamic/public', () => ({ env: {} }));
@@ -94,8 +95,10 @@ describe('ReserveModal contains an unbreakable gift name (issue #210)', () => {
 		expectPixelsNear(Number.parseFloat(getComputedStyle(increase).height), 40);
 		expect(decrease.disabled).toBe(true);
 
-		await increase.click();
-		await increase.click();
+		increase.click();
+		await tick();
+		increase.click();
+		await tick();
 		expect(increase.disabled).toBe(true);
 		expect(document.body.textContent).toContain('3');
 

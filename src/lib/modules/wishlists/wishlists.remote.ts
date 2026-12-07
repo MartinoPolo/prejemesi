@@ -107,7 +107,7 @@ export const updateWishlist = guardedCommand(UpdateWishlistInputSchema, async ({
 		updateWishlistOperation,
 		input,
 	);
-	singleFlightRefresh(getWishlistByShortId, wishlistShortId);
+	await singleFlightRefresh(getWishlistByShortId, wishlistShortId);
 	return updated;
 });
 
@@ -126,7 +126,7 @@ export const renameRecipient = guardedCommand(
 		);
 		// Single-flight refresh (issue #108, REQ-3/4): header/meta surfaces tracking the
 		// wishlist query get the renamed recipient in the same round trip.
-		singleFlightRefresh(getWishlistByShortId, wishlistShortId);
+		await singleFlightRefresh(getWishlistByShortId, wishlistShortId);
 		return updated;
 	},
 );
@@ -153,9 +153,9 @@ export const flipRecipientToFreeText = guardedCommand(
 		// Single-flight refresh (issue #108, REQ-3/4): the open wishlist page gets the new
 		// role in the same round trip, and the list moves from "Moje seznamy" to "Spravované"
 		// on both dashboards without a reload.
-		singleFlightRefresh(getWishlistByShortId, wishlistShortId);
-		singleFlightRefresh(getMyWishlists);
-		singleFlightRefresh(getModeratedWishlists);
+		await singleFlightRefresh(getWishlistByShortId, wishlistShortId);
+		await singleFlightRefresh(getMyWishlists);
+		await singleFlightRefresh(getModeratedWishlists);
 		return updated;
 	},
 );
@@ -177,7 +177,7 @@ export const setWishlistPalette = guardedCommand(
 		// rides back. Dashboards and nav dropdowns are NOT refreshed per mutation — those
 		// surfaces re-fetch when they are actually opened, so refreshing them here only
 		// burned three list queries per palette change.
-		singleFlightRefresh(getWishlistByShortId, wishlistShortId);
+		await singleFlightRefresh(getWishlistByShortId, wishlistShortId);
 		return updated;
 	},
 );
@@ -191,7 +191,7 @@ export const archiveWishlist = guardedCommand(v.string(), async ({ user }, wishl
 	);
 	// Single-flight refresh (issue #108, REQ-3/4): the open wishlist page gets the
 	// archived status in the same round trip.
-	singleFlightRefresh(getWishlistByShortId, wishlistShortId);
+	await singleFlightRefresh(getWishlistByShortId, wishlistShortId);
 	return archived;
 });
 
@@ -201,8 +201,8 @@ export const deleteWishlist = guardedCommand(v.string(), async ({ user }, wishli
 	// Single-flight refresh (issue #108, REQ-3/4): the deleted list disappears from
 	// whichever dashboard held it (recipient's "Moje seznamy" or a správce's
 	// "Spravované") without a reload. Untracked queries are a no-op.
-	singleFlightRefresh(getMyWishlists);
-	singleFlightRefresh(getModeratedWishlists);
+	await singleFlightRefresh(getMyWishlists);
+	await singleFlightRefresh(getModeratedWishlists);
 });
 
 /**
@@ -214,8 +214,8 @@ export const deleteWishlistIfEmpty = guardedCommand(v.string(), async ({ user },
 		wishlistId,
 		onlyIfEmpty: true,
 	});
-	singleFlightRefresh(getMyWishlists);
-	singleFlightRefresh(getModeratedWishlists);
+	await singleFlightRefresh(getMyWishlists);
+	await singleFlightRefresh(getModeratedWishlists);
 	return deleted;
 });
 
@@ -229,13 +229,13 @@ export const unfollowWishlist = guardedCommand(v.string(), async ({ user }, wish
 	await executeOperation(userInterfaceActor(user), unfollowWishlistOperation, { wishlistId });
 	// Single-flight refresh (issue #108, REQ-3/4): the Sledované page tracks this
 	// query, so the updated follow state rides back on the command response.
-	singleFlightRefresh(getFollowedWishlists);
+	await singleFlightRefresh(getFollowedWishlists);
 });
 
 export const refollowWishlist = guardedCommand(v.string(), async ({ user }, wishlistId) => {
 	await executeOperation(userInterfaceActor(user), refollowWishlistOperation, { wishlistId });
 	// Single-flight refresh (issue #108, REQ-3/4): see unfollowWishlist.
-	singleFlightRefresh(getFollowedWishlists);
+	await singleFlightRefresh(getFollowedWishlists);
 });
 
 /**

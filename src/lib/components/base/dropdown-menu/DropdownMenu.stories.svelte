@@ -21,9 +21,9 @@
 		tags: ['autodocs'],
 	});
 
-	function expectMenuClosed(canvasElement: HTMLElement) {
+	async function expectMenuClosed(canvasElement: HTMLElement) {
 		const menu = canvasElement.querySelector('[role="menu"]') as HTMLElement | null;
-		expect(menu === null || menu.dataset.state === 'closed').toBe(true);
+		await expect(menu === null || menu.dataset.state === 'closed').toBe(true);
 	}
 
 	function menuItems(canvasElement: HTMLElement): NodeListOf<HTMLElement> {
@@ -77,10 +77,10 @@
 		await expect(trigger).toHaveFocus();
 		await userEvent.keyboard('{ArrowDown}');
 		await waitForMenuOpening(canvasElement);
-		await waitFor(() => {
+		await waitFor(async () => {
 			const firstItem = menuItems(canvasElement)[0];
-			expect(firstItem).toHaveAttribute('data-highlighted', '');
-			expect(firstItem).toHaveFocus();
+			await expect(firstItem).toHaveAttribute('data-highlighted', '');
+			await expect(firstItem).toHaveFocus();
 		});
 		await userEvent.keyboard('{ArrowDown}');
 		await waitFor(() =>
@@ -94,10 +94,10 @@
 		await expect(trigger).toHaveFocus();
 		await userEvent.keyboard('{ArrowDown}');
 		await waitForMenuOpening(canvasElement);
-		await waitFor(() => {
+		await waitFor(async () => {
 			const firstItem = menuItems(canvasElement)[0];
-			expect(firstItem).toHaveAttribute('data-highlighted', '');
-			expect(firstItem).toHaveFocus();
+			await expect(firstItem).toHaveAttribute('data-highlighted', '');
+			await expect(firstItem).toHaveFocus();
 		});
 		await userEvent.keyboard('{Enter}');
 		await waitFor(() => expectMenuClosed(canvasElement));
@@ -109,10 +109,10 @@
 		await expect(trigger).toHaveFocus();
 		await userEvent.keyboard('{ArrowDown}');
 		await waitForMenuOpening(canvasElement);
-		await waitFor(() => {
+		await waitFor(async () => {
 			const firstItem = menuItems(canvasElement)[0];
-			expect(firstItem).toHaveAttribute('data-highlighted', '');
-			expect(firstItem).toHaveFocus();
+			await expect(firstItem).toHaveAttribute('data-highlighted', '');
+			await expect(firstItem).toHaveFocus();
 		});
 		await userEvent.keyboard('{Escape}');
 		await waitFor(() => expectMenuClosed(canvasElement));

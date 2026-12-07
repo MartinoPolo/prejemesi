@@ -6,6 +6,7 @@ import { createPixelAssertions } from '../../../../../tests/helpers/pixel-assert
 import WishlistSelectionToolbar from './WishlistSelectionToolbar.svelte';
 import * as m from '$lib/paraglide/messages.js';
 import { selectionCategoryChoices } from './selection_category_choices.test_fixtures.js';
+import { tick } from 'svelte';
 
 const { expectPixelsNear, expectPixelsAtLeast, expectPixelsAtMost } = createPixelAssertions(expect);
 
@@ -333,7 +334,8 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 			const invokingRow = actions
 				.element()
 				.querySelector<HTMLButtonElement>(`[data-mobile-bulk-action="${action}"]`)!;
-			await invokingRow.click();
+			invokingRow.click();
+			await tick();
 			await expect
 				.element(screen.getByRole('button', { name: m.gift_context_back() }))
 				.toHaveFocus();
@@ -351,7 +353,8 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 		const copyRow = actions
 			.element()
 			.querySelector<HTMLButtonElement>('[data-mobile-bulk-action="copy"]')!;
-		await copyRow.click();
+		copyRow.click();
+		await tick();
 		await new Promise(requestAnimationFrame);
 		expect(props.oncopy).toHaveBeenCalledOnce();
 		const returnToActions = props.oncopy.mock.calls[0]?.[0] as () => void;
@@ -366,11 +369,12 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 		const props = { ...createProps(), commonPriorityId: 'high' };
 		const screen = await render(WishlistSelectionToolbar, props);
 		await screen.getByRole('button', { name: m.gift_selection_actions() }).click();
-		await screen
+		screen
 			.getByTestId('selection-bulk-sheet-actions')
 			.element()
 			.querySelector<HTMLButtonElement>('[data-mobile-bulk-action="priority"]')!
 			.click();
+		await tick();
 		await expect
 			.element(screen.getByRole('button', { name: m.gift_context_back() }))
 			.toHaveFocus();
@@ -438,7 +442,8 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 				.element()
 				.querySelector<HTMLButtonElement>(`[data-mobile-bulk-action="${action}"]`)!;
 			expect(row).toHaveTextContent(m.gift_selection_mixed());
-			await row.click();
+			row.click();
+			await tick();
 			expect(screen.getByTestId('selection-bulk-sheet-options').element()).toHaveTextContent(
 				m.gift_selection_mixed(),
 			);
@@ -460,7 +465,8 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 			.element()
 			.querySelector<HTMLButtonElement>('[data-mobile-bulk-action="category"]')!;
 		expect(row).toHaveTextContent(m.gift_selection_mixed());
-		await row.click();
+		row.click();
+		await tick();
 		for (const name of [m.gift_category_uncategorized(), 'Sport']) {
 			await expect
 				.element(screen.getByRole('checkbox', { name }))
@@ -479,11 +485,12 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 		async function openCategoryStep(props: ReturnType<typeof createProps>) {
 			const screen = await render(WishlistSelectionToolbar, { ...props, categories });
 			await screen.getByRole('button', { name: m.gift_selection_actions() }).click();
-			await screen
+			screen
 				.getByTestId('selection-bulk-sheet-actions')
 				.element()
 				.querySelector<HTMLButtonElement>('[data-mobile-bulk-action="category"]')!
 				.click();
+			await tick();
 			return screen;
 		}
 
@@ -552,15 +559,17 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 		const props = createProps();
 		const screen = await render(WishlistSelectionToolbar, props);
 		await screen.getByRole('button', { name: m.gift_selection_actions() }).click();
-		await screen
+		screen
 			.getByTestId('selection-bulk-sheet-actions')
 			.element()
 			.querySelector<HTMLButtonElement>('[data-mobile-bulk-action="imageFit"]')!
 			.click();
+		await tick();
 		const radio = screen
 			.getByRole('radio', { name: m.image_fit_fit() })
 			.element() as HTMLButtonElement;
-		await radio.click();
+		radio.click();
+		await tick();
 		await screen.rerender({
 			...props,
 			pending: { action: 'imageFit' as const, count: 2 },
@@ -578,12 +587,14 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 		const trigger = screen
 			.getByRole('button', { name: m.gift_selection_actions() })
 			.element() as HTMLButtonElement;
-		await trigger.click();
-		await screen
+		trigger.click();
+		await tick();
+		screen
 			.getByTestId('selection-bulk-sheet-actions')
 			.element()
 			.querySelector<HTMLButtonElement>('[data-mobile-bulk-action="imageFit"]')!
 			.click();
+		await tick();
 		await screen.getByRole('radio', { name: m.image_fit_fit() }).click();
 		await screen.rerender({
 			...props,
@@ -600,11 +611,12 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 		await new Promise(requestAnimationFrame);
 		expect(imageFitRow).toHaveFocus();
 
-		await screen
+		screen
 			.getByTestId('selection-bulk-sheet-actions')
 			.element()
 			.querySelector<HTMLButtonElement>('[data-mobile-bulk-action="imageBackground"]')!
 			.click();
+		await tick();
 		await screen.getByRole('radio', { name: m.image_background_black() }).click();
 		await screen.rerender({
 			...props,
@@ -635,11 +647,12 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 			})),
 		});
 		await screen.getByRole('button', { name: m.gift_selection_actions() }).click();
-		await screen
+		screen
 			.getByTestId('selection-bulk-sheet-actions')
 			.element()
 			.querySelector<HTMLButtonElement>('[data-mobile-bulk-action="category"]')!
 			.click();
+		await tick();
 		const options = screen.getByTestId('selection-bulk-sheet-options').element();
 		const scrollBody = options.parentElement!;
 		const firstCheckbox = options.querySelector<HTMLElement>('[role="checkbox"]')!;
@@ -667,7 +680,8 @@ describe('WishlistSelectionToolbar mobile bulk surface (#340)', () => {
 		const scrollBefore = window.scrollY;
 		await screen.getByRole('checkbox', { name: m.gift_selection_visible_all() }).click();
 		expect(props.onselectvisible).toHaveBeenCalled();
-		await trigger.click();
+		trigger.click();
+		await tick();
 		await userEvent.keyboard('{Escape}');
 		await new Promise(requestAnimationFrame);
 		await new Promise(requestAnimationFrame);

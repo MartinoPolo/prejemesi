@@ -97,7 +97,7 @@ test.describe('Gift image gallery editor (issue #591)', () => {
 		const editDialog = page.getByRole('dialog');
 		const strip = editDialog.getByTestId('gift-image-strip');
 		await expect(strip).toContainText('Obrázky · 1 z 8');
-		await addLinkedImage(page, editDialog, `${baseURL}${ADDED_IMAGE_PATH}`, 2);
+		await addLinkedImage(page, editDialog, `${baseURL!}${ADDED_IMAGE_PATH}`, 2);
 
 		await strip.getByRole('button', { name: 'Přesunout obrázek 2' }).focus();
 		await page.keyboard.press('ArrowLeft');
@@ -138,8 +138,8 @@ test.describe('Gift image gallery editor (issue #591)', () => {
 		await giftCard(page, giftName).click();
 		const editDialog = page.getByRole('dialog');
 		const strip = editDialog.getByTestId('gift-image-strip');
-		await addLinkedImage(page, editDialog, `${baseURL}${ADDED_IMAGE_PATH}`, 2);
-		await addLinkedImage(page, editDialog, `${baseURL}${THIRD_IMAGE_PATH}`, 3);
+		await addLinkedImage(page, editDialog, `${baseURL!}${ADDED_IMAGE_PATH}`, 2);
+		await addLinkedImage(page, editDialog, `${baseURL!}${THIRD_IMAGE_PATH}`, 3);
 		const tiles = strip.locator('[data-gift-image-tile]');
 		const startingSources = await stripSources(strip);
 		expect(startingSources).toHaveLength(3);

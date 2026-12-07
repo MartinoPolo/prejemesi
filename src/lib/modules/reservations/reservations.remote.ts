@@ -78,7 +78,7 @@ export const reserveGift = publicCommand(ReserveGiftInputSchema, async (authCont
 
 	// Single-flight refresh (issue #108, REQ-3/4): the open wishlist page tracks this
 	// query, so the fresh reservation state rides back on the command response.
-	singleFlightRefresh(getGiftsByWishlistShortId, reserved.wishlistShortId);
+	await singleFlightRefresh(getGiftsByWishlistShortId, reserved.wishlistShortId);
 
 	return { id: reserved.reservationId };
 });
@@ -95,8 +95,8 @@ export const unreserveGift = publicCommand(UnreserveInputSchema, async (authCont
 
 	// Single-flight refresh (issue #108, REQ-3/4): the open wishlist page tracks this
 	// query, so the fresh reservation state rides back on the command response.
-	singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
-	singleFlightRefresh(getReservationLedgerForWishlist, wishlistShortId);
+	await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+	await singleFlightRefresh(getReservationLedgerForWishlist, wishlistShortId);
 
 	return { success: true };
 });
@@ -117,7 +117,7 @@ export const setReservationPurchased = guardedCommand(
 
 		// Single-flight refresh (issue #108, REQ-3/4): syncs myReservationPurchasedAt on
 		// the open wishlist page in the same round trip.
-		singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+		await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
 
 		return { purchased };
 	},

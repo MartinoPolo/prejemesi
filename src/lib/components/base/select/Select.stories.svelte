@@ -35,9 +35,9 @@
 		trigger.focus();
 		await expect(trigger).toHaveFocus();
 		await userEvent.keyboard('{ArrowDown}');
-		await waitFor(() => {
-			expect(trigger).toHaveAttribute('aria-expanded', 'true');
-			expect(getSelectListbox(canvasElement)).toBeInTheDocument();
+		await waitFor(async () => {
+			await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+			await expect(getSelectListbox(canvasElement)).toBeInTheDocument();
 		});
 	}
 
@@ -54,8 +54,8 @@
 		await openSelect(trigger, canvasElement);
 		const listbox = getSelectListbox(canvasElement);
 		const options = within(listbox).getAllByRole('option');
-		await waitFor(() => {
-			expect(getComputedStyle(options[1]).pointerEvents).not.toBe('none');
+		await waitFor(async () => {
+			await expect(getComputedStyle(options[1]).pointerEvents).not.toBe('none');
 		});
 		await userEvent.click(options[1]);
 		await expect(trigger).toHaveAttribute('aria-expanded', 'false');
@@ -75,8 +75,8 @@
 		await expect(trigger).toBeDisabled();
 		await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 		trigger.click();
-		await waitFor(() => {
-			expect(trigger).toHaveAttribute('aria-expanded', 'false');
+		await waitFor(async () => {
+			await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 		});
 		await expect(querySelectListbox(canvasElement)).not.toBeInTheDocument();
 	};
@@ -87,7 +87,7 @@
 		const listbox = getSelectListbox(canvasElement);
 		await expect(listbox).toBeInTheDocument();
 		await userEvent.keyboard('{ArrowDown}');
-		await waitFor(() => {
+		await waitFor(async () => {
 			const options = within(listbox).getAllByRole('option');
 			const highlighted = options.find(
 				(opt) =>
@@ -95,7 +95,7 @@
 					opt.getAttribute('aria-selected') === 'true' ||
 					document.activeElement === opt,
 			);
-			expect(highlighted).toBeDefined();
+			await expect(highlighted).toBeDefined();
 		});
 	};
 </script>

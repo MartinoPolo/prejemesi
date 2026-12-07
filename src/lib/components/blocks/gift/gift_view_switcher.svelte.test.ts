@@ -9,6 +9,7 @@ import {
 } from '../../../../../tests/helpers/selection-slide-assertions.mjs';
 import { GIFT_VIEW_MODES } from '$lib/modules/gifts/types.js';
 import GiftViewSwitcher from './GiftViewSwitcher.svelte';
+import { tick } from 'svelte';
 
 const { expectPixelsNear } = createPixelAssertions(expect);
 
@@ -233,7 +234,8 @@ describe('GiftViewSwitcher toggle selection (fixes: re-click deselects both item
 				}
 
 				expectSelectedFaceGeometry(group, card, expected, backingPositions?.card);
-				await list.click();
+				list.click();
+				await tick();
 				expectSelectedFaceGeometry(group, list, expected, backingPositions?.list);
 			} finally {
 				await screen.unmount();
@@ -296,7 +298,8 @@ describe('GiftViewSwitcher toggle selection (fixes: re-click deselects both item
 						(surface) => getComputedStyle(surface).borderWidth,
 					);
 
-					await list.click();
+					list.click();
+					await tick();
 
 					await expect.poll(() => isIndicatorOnFace(group, listSurface)).toBe(true);
 					expect(

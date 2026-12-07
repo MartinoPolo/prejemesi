@@ -6,6 +6,7 @@ import { createPixelAssertions } from '../../../../../tests/helpers/pixel-assert
 import { expectContentClearsOverlayClose } from '$lib/components/base/dialog/overlay_close_geometry.test_fixtures.js';
 import WishlistHeaderActions from './WishlistHeaderActions.svelte';
 import * as m from '$lib/paraglide/messages.js';
+import { tick } from 'svelte';
 
 const { expectPixelsNear, expectPixelsAtLeast } = createPixelAssertions(expect);
 
@@ -48,9 +49,8 @@ describe('WishlistHeaderActions', () => {
 		const settings = screen.getByRole('button', { name: m.wishlist_settings_title() });
 		await expect.element(settings).toBeVisible();
 		expect(settings.element()).toHaveTextContent('');
-		await (
-			screen.container.querySelector('[aria-haspopup="menu"]') as HTMLButtonElement
-		).click();
+		(screen.container.querySelector('[aria-haspopup="menu"]') as HTMLButtonElement).click();
+		await tick();
 		const dialog = screen.getByRole('menu', { name: m.gift_more_actions() });
 		for (const label of [
 			m.wishlist_share_button(),

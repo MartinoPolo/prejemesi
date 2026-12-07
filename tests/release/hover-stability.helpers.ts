@@ -242,7 +242,7 @@ export async function stationaryLowerEdge(
 	const lowerBoundaryReachable = lowerBoundaryProbe.reachable;
 	expect(
 		lowerBoundaryReachable,
-		`${controlName} resting lower boundary is reachable; hit ${lowerBoundaryProbe.target}`,
+		`${controlName} resting lower boundary is reachable; hit ${lowerBoundaryProbe.target ?? 'nothing'}`,
 	).toBe(true);
 	await page.mouse.move(coordinate.x, coordinate.y);
 	const measurement = await control.evaluate(async (element, point) => {

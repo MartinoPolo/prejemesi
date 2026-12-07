@@ -21,8 +21,8 @@ export interface CliEnvironment {
 	/** Reads a secret without echoing it: hidden terminal input, or standard input when piped. */
 	readSecret(prompt: string): Promise<string>;
 	readStandardInput(): Promise<string>;
-	writeOutput(text: string): void;
-	writeError(text: string): void;
+	writeOutput: (text: string) => void;
+	writeError: (text: string) => void;
 }
 
 const USAGE = `Usage: prejemesi <command> [options]

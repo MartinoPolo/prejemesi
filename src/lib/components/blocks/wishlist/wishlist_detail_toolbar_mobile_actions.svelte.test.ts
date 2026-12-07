@@ -4,7 +4,7 @@ import { page, userEvent } from 'vitest/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPixelAssertions } from '../../../../../tests/helpers/pixel-assertions.mjs';
 import { expectContentClearsOverlayClose } from '$lib/components/base/dialog/overlay_close_geometry.test_fixtures.js';
-import { createRawSnippet, type ComponentProps } from 'svelte';
+import { tick, createRawSnippet, type ComponentProps } from 'svelte';
 import * as m from '$lib/paraglide/messages.js';
 import {
 	GIFT_CARD_COLUMN_OPTIONS,
@@ -163,7 +163,8 @@ describe('WishlistDetailToolbar mobile actions (#340)', () => {
 		const withLink = screen
 			.getByRole('checkbox', { name: m.gift_filter_with_link() })
 			.element();
-		await (withLink.parentElement!.querySelector('span') as HTMLElement).click();
+		(withLink.parentElement!.querySelector('span') as HTMLElement).click();
+		await tick();
 		expect(onfilterchange).toHaveBeenCalledExactlyOnceWith({
 			...defaultFilters,
 			categoryValues: ['books'],
@@ -365,7 +366,8 @@ describe('WishlistDetailToolbar mobile actions (#340)', () => {
 		const before = toolbar.getBoundingClientRect();
 		const scrollBefore = window.scrollY;
 		expectPixelsNear(scrollBefore, 17);
-		await trigger.click();
+		trigger.click();
+		await tick();
 		const dialog = screen.getByRole('dialog', { name: m.gift_display_options() });
 		await userEvent.keyboard('{Tab}');
 		expect(dialog.element().contains(document.activeElement)).toBe(true);
@@ -477,7 +479,8 @@ describe('WishlistDetailToolbar mobile actions (#340)', () => {
 			.element() as HTMLButtonElement;
 		expectPixelsNear(done.getBoundingClientRect().height, 40);
 		expectPixelsNear(done.getBoundingClientRect().right, row.getBoundingClientRect().right);
-		await done.click();
+		done.click();
+		await tick();
 		expect(onreordermodechange).toHaveBeenCalledWith(false);
 		await screen.unmount();
 	});

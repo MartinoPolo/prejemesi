@@ -56,9 +56,9 @@
 		const nextHref = localizeCurrentHref(page.url, newLocale);
 
 		isSwitchingLocale = true;
-		setLocale(newLocale, { reload: false });
 
 		try {
+			await setLocale(newLocale, { reload: false });
 			if (isLoggedIn) {
 				await updatePreferredLocale({ preferredLocale: newLocale });
 			}

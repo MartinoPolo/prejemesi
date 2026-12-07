@@ -379,7 +379,6 @@
 		}
 
 		const createInput = buildCreateInput();
-		let saveSucceeded = false;
 		isLocalMutationPending = true;
 		onpendingchange?.(true);
 		try {
@@ -387,15 +386,12 @@
 				return false;
 			}
 			await pendingUploads.commit(...galleryImageKeys(createInput.images ?? []));
-			saveSucceeded = true;
 		} finally {
 			isLocalMutationPending = false;
 			onpendingchange?.(isImageUploadPending);
 		}
-		if (saveSucceeded) {
-			onsavesuccess?.();
-		}
-		return saveSucceeded;
+		onsavesuccess?.();
+		return true;
 	}
 
 	async function saveEditAppend(index: number) {
@@ -416,7 +412,7 @@
 		if (gift === null || !((await confirmChange?.()) ?? true)) {
 			return;
 		}
-		onupdate?.({ id: gift.id, descriptionAppendEdit: { index, text: null } });
+		await onupdate?.({ id: gift.id, descriptionAppendEdit: { index, text: null } });
 	}
 
 	async function handleDelete() {

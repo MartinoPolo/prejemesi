@@ -59,7 +59,7 @@
 		const canvas = within(canvasElement);
 		const checkbox = canvas.getByRole('checkbox');
 		await expect(checkbox).toHaveAttribute('aria-checked', 'false');
-		await checkbox.focus();
+		checkbox.focus();
 		await userEvent.keyboard(' ');
 		await expect(checkbox).toHaveAttribute('aria-checked', 'true');
 		await userEvent.keyboard(' ');
