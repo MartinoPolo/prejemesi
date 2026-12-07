@@ -58,7 +58,20 @@ type GetLikesHandler = (
 	input: { wishlistId: string },
 ) => Promise<string[]>;
 const callGetLikes = getUserLikesForWishlistScoped as unknown as GetLikesHandler;
-const DB_READY = isLocalDatabaseUrl(databaseUrl);
+async function isDbUsable(): Promise<boolean> {
+	if (!isLocalDatabaseUrl(databaseUrl)) {
+		return false;
+	}
+	try {
+		await getDb().select({ giftId: giftLike.giftId }).from(giftLike).limit(1);
+		return true;
+	} catch {
+		await closeDb().catch(() => undefined);
+		return false;
+	}
+}
+
+const DB_READY = await isDbUsable();
 
 describe.skipIf(!DB_READY)('getUserLikesForWishlistScoped database scope', () => {
 	beforeAll(async () => {
