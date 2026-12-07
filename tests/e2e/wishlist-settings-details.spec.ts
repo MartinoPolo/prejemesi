@@ -180,11 +180,11 @@ test.describe('Wishlist settings – details and categories', () => {
 		await settingsAction.click();
 		settingsDialog = page.getByRole('dialog', { name: 'Nastavení seznamu' });
 		await settingsDialog.getByRole('tab', { name: 'Kategorie' }).click();
-		await expect(settingsDialog.locator(`[data-category-id="${alfaId}"]`)).toHaveAttribute(
+		await expect(settingsDialog.locator(`[data-category-id="${alfaId!}"]`)).toHaveAttribute(
 			'data-category-label',
 			'Kategorie Beta',
 		);
-		await expect(settingsDialog.locator(`[data-category-id="${betaId}"]`)).toHaveAttribute(
+		await expect(settingsDialog.locator(`[data-category-id="${betaId!}"]`)).toHaveAttribute(
 			'data-category-label',
 			'Kategorie Alfa',
 		);

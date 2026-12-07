@@ -164,7 +164,7 @@ test.describe('mobile wishlist acceptance', () => {
 		await expect(listView).toHaveAttribute('aria-checked', 'true');
 		await expect(page.getByTestId('wishlist-gift-list')).toBeVisible();
 		receivedGift = page.locator(
-			`[data-wishlist-gift-collection]:not([inert]) [data-gift-item][data-gift-id="${receivedGiftId}"]`,
+			`[data-wishlist-gift-collection]:not([inert]) [data-gift-item][data-gift-id="${receivedGiftId!}"]`,
 		);
 		await expectReceivedActionReachable(page, receivedGift);
 

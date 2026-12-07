@@ -80,9 +80,12 @@
 	/** The pressed chip button disappears or moves, so keep keyboard focus on the chip list. */
 	async function focusChipButton(categoryId: string | undefined) {
 		await tick();
-		const chipButton = chipList?.querySelector<HTMLElement>(
-			`[data-category-chip="${categoryId}"] button`,
-		);
+		const chipButton =
+			categoryId === undefined
+				? null
+				: chipList?.querySelector<HTMLElement>(
+						`[data-category-chip="${categoryId}"] button`,
+					);
 		(
 			chipButton ??
 			document.querySelector<HTMLElement>('[data-testid="gift-category-select"]')

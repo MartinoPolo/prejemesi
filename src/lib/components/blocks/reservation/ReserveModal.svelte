@@ -24,7 +24,7 @@
 		redirectHref: string;
 		isAuthenticated: boolean;
 		isSubmitting?: boolean;
-		onreserve?: (input: ReserveGiftInput) => void;
+		onreserve?: (input: ReserveGiftInput) => void | Promise<void>;
 		onclose?: () => void;
 	}
 

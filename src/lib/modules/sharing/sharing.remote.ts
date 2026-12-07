@@ -16,7 +16,7 @@ export const shareWishlist = guardedCommand(v.string(), async ({ user }, wishlis
 	if (!shared.alreadyShared) {
 		// Single-flight refresh (issue #108, REQ-3/4): the open wishlist page gets the
 		// new shared status (and its grace-window anchor) in the same round trip.
-		singleFlightRefresh(getWishlistByShortId, shared.shortId);
+		await singleFlightRefresh(getWishlistByShortId, shared.shortId);
 	}
 	return shared;
 });
@@ -45,6 +45,6 @@ export const revertWishlistToDraft = guardedCommand(v.string(), async ({ user },
 		revertWishlistToDraftOperation,
 		{ wishlistId },
 	);
-	singleFlightRefresh(getWishlistByShortId, reverted.shortId);
+	await singleFlightRefresh(getWishlistByShortId, reverted.shortId);
 	return reverted;
 });

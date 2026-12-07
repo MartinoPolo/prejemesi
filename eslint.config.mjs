@@ -63,6 +63,11 @@ export default [
 				{ considerDefaultExhaustiveForUnions: true },
 			],
 			'@typescript-eslint/require-array-sort-compare': 'error',
+			'@typescript-eslint/no-floating-promises': 'error',
+			'@typescript-eslint/no-misused-promises': 'error',
+			'@typescript-eslint/await-thenable': 'error',
+			'@typescript-eslint/restrict-template-expressions': ['error', { allowNullish: false }],
+			'no-useless-assignment': 'error',
 			'@typescript-eslint/naming-convention': [
 				'warn',
 				{
@@ -99,6 +104,13 @@ export default [
 					message: inkOutlineMessage,
 				},
 			],
+		},
+	},
+	{
+		// Vitest's `expect(mock.method)` passes methods unbound by design.
+		ignores: ['**/*.test.ts', 'tests/**'],
+		rules: {
+			'@typescript-eslint/unbound-method': 'error',
 		},
 	},
 	...sveltePlugin.configs['flat/recommended'],

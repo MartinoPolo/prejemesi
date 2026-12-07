@@ -46,10 +46,10 @@ export const acceptClaimInvite = guardedCommand(
 		// Single-flight refresh (issue #108, REQ-3/4): the claimed list appears in the
 		// claimer's "Moje seznamy" (and, if they held a správce assignment, disappears from
 		// "Spravované") without a reload. Untracked queries are a no-op.
-		singleFlightRefresh(getWishlistByShortId, result.wishlistShortId);
-		singleFlightRefresh(getMyWishlists);
-		singleFlightRefresh(getModeratedWishlists);
-		singleFlightRefresh(getFollowedWishlists);
+		await singleFlightRefresh(getWishlistByShortId, result.wishlistShortId);
+		await singleFlightRefresh(getMyWishlists);
+		await singleFlightRefresh(getModeratedWishlists);
+		await singleFlightRefresh(getFollowedWishlists);
 		return result;
 	},
 );

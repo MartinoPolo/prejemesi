@@ -64,8 +64,8 @@ describe('WishlistHeader responsive presentation', () => {
 		const screen = await render(WishlistHeader, { ...baseProps, heroFrame: 'tag' as const });
 		const hero = screen.getByTestId('wishlist-mobile-hero');
 		const photo = screen.getByTestId('wishlist-mobile-photo');
-		const heroBox = await hero.element().getBoundingClientRect();
-		const photoBox = await photo.element().getBoundingClientRect();
+		const heroBox = hero.element().getBoundingClientRect();
+		const photoBox = photo.element().getBoundingClientRect();
 
 		expectPixelsAtLeast(heroBox.height, 104);
 		expectPixelsAtMost(heroBox.height, 120);

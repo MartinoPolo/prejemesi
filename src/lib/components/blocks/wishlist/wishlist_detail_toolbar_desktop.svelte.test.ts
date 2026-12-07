@@ -3,7 +3,7 @@ import { render } from 'vitest-browser-svelte';
 import { page } from 'vitest/browser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPixelAssertions } from '../../../../../tests/helpers/pixel-assertions.mjs';
-import type { ComponentProps } from 'svelte';
+import { tick, type ComponentProps } from 'svelte';
 import * as m from '$lib/paraglide/messages.js';
 import {
 	GIFT_CARD_COLUMN_OPTIONS,
@@ -175,7 +175,8 @@ describe('WishlistDetailToolbar consolidated desktop display (#359)', () => {
 				}),
 			)
 			.not.toBeInTheDocument();
-		await (display as HTMLButtonElement).click();
+		(display as HTMLButtonElement).click();
+		await tick();
 		const root = page.getByRole('menu', { name: m.gift_display_options() });
 		await expect.element(root).toBeVisible();
 		const sort = root.getByRole('menuitem', { name: new RegExp(m.gift_sort_by()) });
@@ -192,13 +193,15 @@ describe('WishlistDetailToolbar consolidated desktop display (#359)', () => {
 		expect(onsortchange).toHaveBeenCalledWith(GIFT_SORT_OPTIONS.name);
 		await expect.element(root).not.toBeInTheDocument();
 
-		await (display as HTMLButtonElement).click();
+		(display as HTMLButtonElement).click();
+		await tick();
 		await root.getByRole('menuitem', { name: new RegExp(m.gift_grouping_label()) }).click();
 		await page.getByRole('menuitemradio', { name: m.gift_grouping_priority() }).click();
 		expect(ongroupingchange).toHaveBeenCalledWith(GIFT_GROUPING_OPTIONS.priority);
 		await expect.element(root).not.toBeInTheDocument();
 
-		await (display as HTMLButtonElement).click();
+		(display as HTMLButtonElement).click();
+		await tick();
 		await root.getByRole('menuitem', { name: new RegExp(m.gift_filter()) }).click();
 		await page.getByRole('menuitemcheckbox', { name: 'Knihy' }).click();
 		expect(onfilterchange).toHaveBeenCalledWith({

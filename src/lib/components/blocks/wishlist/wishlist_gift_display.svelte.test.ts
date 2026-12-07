@@ -661,7 +661,7 @@ describe('WishlistGiftDisplay grouped reorder (#454)', () => {
 						'[data-gift-item] [data-testid="gift-category-badge"], [data-gift-item] [data-testid="gift-priority-badge"]',
 					),
 					(badge) =>
-						`${badge.closest<HTMLElement>('[data-gift-item]')?.dataset.giftId}/${badge.dataset.testid}`,
+						`${badge.closest<HTMLElement>('[data-gift-item]')?.dataset.giftId ?? 'missing-gift-id'}/${badge.dataset.testid ?? 'missing-testid'}`,
 				).sort();
 			const expectedBadges = [
 				'gift-kettle/gift-category-badge',
@@ -991,7 +991,8 @@ describe('WishlistGiftDisplay grouped reorder (#454)', () => {
 		const displayedOrder = () =>
 			Array.from(
 				screen.container.querySelectorAll<HTMLElement>('[data-gift-item]'),
-				(item) => `${item.dataset.giftReorderGroup}/${item.dataset.giftId}`,
+				(item) =>
+					`${item.dataset.giftReorderGroup ?? 'missing-group'}/${item.dataset.giftId ?? 'missing-gift-id'}`,
 			);
 		return { screen, giftItem, kettleItem: () => giftItem('gift-kettle'), displayedOrder };
 	}

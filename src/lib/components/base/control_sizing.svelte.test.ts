@@ -60,7 +60,7 @@ describe('shared rendered control sizing', () => {
 				expectPixelsNear(
 					height(control),
 					expectedHeight,
-					`${size} ${control.getAttribute('aria-label')}`,
+					`${size} ${control.getAttribute('aria-label') ?? 'unlabeled control'}`,
 				);
 			}
 		}

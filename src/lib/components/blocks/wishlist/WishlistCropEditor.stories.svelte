@@ -53,9 +53,9 @@
 		const canvas = within(canvasElement);
 
 		// Three per-slot preview tiles (aria-pressed buttons), one active by default.
-		await waitFor(() => {
-			expect(canvas.getAllByRole('button', { pressed: true })).toHaveLength(1);
-			expect(canvas.getAllByRole('button', { pressed: false })).toHaveLength(2);
+		await waitFor(async () => {
+			await expect(canvas.getAllByRole('button', { pressed: true })).toHaveLength(1);
+			await expect(canvas.getAllByRole('button', { pressed: false })).toHaveLength(2);
 		});
 
 		// Fit-mode control exposes the three modes for the active slot.
@@ -64,9 +64,9 @@
 		// Selecting another slot tile moves the active selection to it.
 		const thumbnailTile = canvas.getByRole('button', { name: /Miniatura|Thumbnail/ });
 		await userEvent.click(thumbnailTile);
-		await waitFor(() => {
-			expect(thumbnailTile).toHaveAttribute('aria-pressed', 'true');
-			expect(canvas.getByRole('radio', { name: /Vyplnit|Fill/ })).toBeChecked();
+		await waitFor(async () => {
+			await expect(thumbnailTile).toHaveAttribute('aria-pressed', 'true');
+			await expect(canvas.getByRole('radio', { name: /Vyplnit|Fill/ })).toBeChecked();
 		});
 	};
 </script>

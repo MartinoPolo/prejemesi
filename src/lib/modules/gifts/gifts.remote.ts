@@ -60,8 +60,8 @@ export const createGift = guardedCommand(CreateGiftInputSchema, async ({ user },
 	);
 
 	// Gift creation changes both the visible list and category assignment counts.
-	singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
-	singleFlightRefresh(getGiftCategories, input.wishlistId);
+	await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+	await singleFlightRefresh(getGiftCategories, input.wishlistId);
 
 	return gift;
 });
@@ -74,9 +74,9 @@ export const updateGift = guardedCommand(UpdateGiftInputSchema, async ({ user },
 	);
 
 	// Keep both gift data and category assignment counts current after category moves.
-	singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+	await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
 	if (didCategoryChange) {
-		singleFlightRefresh(getGiftCategories, wishlistId);
+		await singleFlightRefresh(getGiftCategories, wishlistId);
 	}
 
 	return gift;
@@ -90,8 +90,8 @@ export const deleteGift = guardedCommand(v.string(), async ({ user }, giftId) =>
 	);
 
 	// Deletion changes both the visible list and category assignment counts.
-	singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
-	singleFlightRefresh(getGiftCategories, wishlistId);
+	await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+	await singleFlightRefresh(getGiftCategories, wishlistId);
 });
 
 export const reorderGifts = guardedCommand(ReorderGiftsInputSchema, async ({ user }, input) => {
@@ -137,7 +137,7 @@ export const markGiftReceived = guardedCommand(
 		);
 
 		// Single-flight refresh (issue #108, REQ-3/4): only the gift list rides back.
-		singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+		await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
 
 		return gift;
 	},
@@ -167,14 +167,14 @@ export const bulkCopyGifts = guardedCommand(BulkCopyGiftsInputSchema, async ({ u
 	try {
 		const { createdIds, linkedIds, removedSourceIds, destinationShortId, sourceShortId } =
 			await executeOperation(userInterfaceActor(user), bulkCopyGiftsOperation, input);
-		singleFlightRefresh(getGiftsByWishlistShortId, destinationShortId);
-		singleFlightRefresh(getGiftCategories, input.destinationWishlistId);
+		await singleFlightRefresh(getGiftsByWishlistShortId, destinationShortId);
+		await singleFlightRefresh(getGiftCategories, input.destinationWishlistId);
 		// Linked sources now list their new copies.
 		if (removedSourceIds.length > 0 || linkedIds.length > 0) {
-			singleFlightRefresh(getGiftsByWishlistShortId, sourceShortId);
+			await singleFlightRefresh(getGiftsByWishlistShortId, sourceShortId);
 		}
 		if (removedSourceIds.length > 0) {
-			singleFlightRefresh(getGiftCategories, input.sourceWishlistId);
+			await singleFlightRefresh(getGiftCategories, input.sourceWishlistId);
 		}
 		return { createdIds, linkedIds, removedSourceIds };
 	} catch (thrown) {
@@ -201,10 +201,10 @@ export const shareGifts = guardedCommand(shareGiftsOperation.input, async ({ use
 		input,
 	);
 	for (const wishlistShortId of affectedWishlistShortIds) {
-		singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
+		await singleFlightRefresh(getGiftsByWishlistShortId, wishlistShortId);
 	}
 	for (const wishlistId of input.wishlistIds) {
-		singleFlightRefresh(getGiftCategories, wishlistId);
+		await singleFlightRefresh(getGiftCategories, wishlistId);
 	}
 	return { createdIds };
 });

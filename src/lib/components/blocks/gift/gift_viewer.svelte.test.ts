@@ -543,7 +543,7 @@ describe('Gift viewer layout', () => {
 		);
 		await waitForMeasuredPhoto(0.5);
 		const photoLayoutWidth = photoDialog.getBoundingClientRect().width;
-		screen.unmount();
+		await screen.unmount();
 
 		const { dialog } = await renderViewer(makeGift());
 
@@ -1056,7 +1056,7 @@ describe('Gift viewer photo column', () => {
 		await waitForMeasuredPhoto(9 / 16);
 		const shortCaptionPhoto = renderedPhotoSize(await loadedPhotoImage());
 		expectPixelsNear(photoRegion().clientWidth, shortCaptionPhoto.width, undefined, 1);
-		screen.unmount();
+		await screen.unmount();
 
 		await renderViewer(
 			makeGift({ imageUrl: NINE_BY_SIXTEEN_PHOTO_URL, description: LONG_DESCRIPTION }),

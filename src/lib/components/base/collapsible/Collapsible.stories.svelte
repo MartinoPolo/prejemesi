@@ -31,9 +31,9 @@
 
 		await userEvent.click(trigger);
 
-		await waitFor(() => {
-			expect(trigger).toHaveAttribute('data-state', 'open');
-			expect(getContent(canvasElement)).toHaveAttribute('data-state', 'open');
+		await waitFor(async () => {
+			await expect(trigger).toHaveAttribute('data-state', 'open');
+			await expect(getContent(canvasElement)).toHaveAttribute('data-state', 'open');
 		});
 	};
 
@@ -45,8 +45,8 @@
 
 		await userEvent.click(trigger);
 
-		await waitFor(() => {
-			expect(trigger).toHaveAttribute('data-state', 'closed');
+		await waitFor(async () => {
+			await expect(trigger).toHaveAttribute('data-state', 'closed');
 		});
 	};
 
@@ -58,9 +58,9 @@
 
 		trigger.click();
 
-		await waitFor(() => {
-			expect(trigger).toHaveAttribute('data-state', 'closed');
-			expect(getContent(canvasElement)).toHaveAttribute('data-state', 'closed');
+		await waitFor(async () => {
+			await expect(trigger).toHaveAttribute('data-state', 'closed');
+			await expect(getContent(canvasElement)).toHaveAttribute('data-state', 'closed');
 		});
 	};
 
@@ -72,14 +72,14 @@
 		(trigger as HTMLButtonElement).focus();
 		await userEvent.keyboard('{Enter}');
 
-		await waitFor(() => {
-			expect(trigger).toHaveAttribute('data-state', 'open');
+		await waitFor(async () => {
+			await expect(trigger).toHaveAttribute('data-state', 'open');
 		});
 
 		await userEvent.keyboard(' ');
 
-		await waitFor(() => {
-			expect(trigger).toHaveAttribute('data-state', 'closed');
+		await waitFor(async () => {
+			await expect(trigger).toHaveAttribute('data-state', 'closed');
 		});
 	};
 </script>

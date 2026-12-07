@@ -82,7 +82,7 @@ async function settledWidth(page: Page): Promise<number> {
 		.poll(
 			async () => {
 				width = await renderedWidth(page);
-				const reported = await handle(page).getAttribute('aria-valuenow');
+				const reported = (await handle(page).getAttribute('aria-valuenow')) ?? 'nothing';
 				return `rendered ${width}, reported ${reported}`;
 			},
 			{ message: 'the separator reports the rendered width' },

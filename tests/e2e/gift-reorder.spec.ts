@@ -570,7 +570,7 @@ async function emptyGroupDropZone(page: Page, groupName: string): Promise<Locato
 		.getAttribute('data-gift-reorder-group');
 	expect(groupKey, `${groupName} section is a reorder group`).not.toBeNull();
 	return page.locator(
-		`[data-testid="${DROP_ZONE_TEST_ID}"][data-gift-reorder-group="${groupKey}"]`,
+		`[data-testid="${DROP_ZONE_TEST_ID}"][data-gift-reorder-group="${groupKey!}"]`,
 	);
 }
 

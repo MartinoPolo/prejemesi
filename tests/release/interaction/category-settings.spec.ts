@@ -312,7 +312,8 @@ const OUTCOME_CHECKS: Record<CategorySettingsOutcome, (context: OutcomeContext) 
 					`${label} ends inside the viewport`,
 				).toBeLessThanOrEqual(viewport.width);
 				for (const control of await row.getByRole('button').all()) {
-					const name = await control.getAttribute('aria-label');
+					const name =
+						(await control.getAttribute('aria-label')) ?? 'An unlabelled control';
 					expect(
 						contains(rowBox, (await control.boundingBox())!),
 						`${name} sits in its row`,

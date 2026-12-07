@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { guardPageUnload } from '$lib/utils/page_unload_guard.js';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import * as m from '$lib/paraglide/messages.js';
 	import * as Dialog from '$lib/components/base/dialog/index.js';
@@ -243,17 +244,7 @@
 	let categoryResetVersion = $state(0);
 
 	// Browsers prohibit custom dialogs during unload; beforeunload is the only standards-compliant guard.
-	onMount(() => {
-		const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-			if (!open || !anyDirty) {
-				return;
-			}
-			event.preventDefault();
-			event.returnValue = true;
-		};
-		window.addEventListener('beforeunload', handleBeforeUnload);
-		return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-	});
+	onMount(() => guardPageUnload(() => open && anyDirty));
 
 	function dateTimestamp(value: Date | null): number | null {
 		return value?.getTime() ?? null;

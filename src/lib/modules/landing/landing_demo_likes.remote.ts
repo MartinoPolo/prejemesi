@@ -155,7 +155,7 @@ export const toggleLandingDemoLike = publicCommand(
 
 		// Keeps the mobile hook's second copy of the same wish in step with the list below
 		// it, on the same response — no follow-up fetch.
-		singleFlightRefresh(getLandingDemoLikes);
+		await singleFlightRefresh(getLandingDemoLikes);
 
 		return { liked, likeCount: Number(countResult[0]?.likeCount ?? 0) };
 	},

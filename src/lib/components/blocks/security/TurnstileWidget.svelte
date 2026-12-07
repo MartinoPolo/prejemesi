@@ -42,6 +42,8 @@
 			: dev
 				? DEVELOPMENT_SITE_KEY
 				: '';
+	// The parent reads the output-only token binding; this component only writes it.
+	// eslint-disable-next-line no-useless-assignment
 	let { token = $bindable(null), unavailable = $bindable(false) }: TurnstileWidgetProps =
 		$props();
 	let container = $state<HTMLDivElement>();
@@ -50,7 +52,9 @@
 	// No site key means Turnstile is not configured for this environment — surface it
 	// synchronously so the parent never gates the submit button on a token that can't arrive.
 	// A later script/render failure flips it in onMount's catch below.
-	unavailable = siteKey === '';
+	if (siteKey === '') {
+		unavailable = true;
+	}
 
 	function getTurnstileWindow() {
 		return window as TurnstileWindow;

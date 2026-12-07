@@ -9,7 +9,9 @@ export function collectBrowserDiagnostics(page: Page): () => string {
 		}
 	});
 	page.on('requestfailed', (request) =>
-		errors.push(`requestfailed: ${request.url()} (${request.failure()?.errorText})`),
+		errors.push(
+			`requestfailed: ${request.url()} (${request.failure()?.errorText ?? 'unknown failure'})`,
+		),
 	);
 	page.on('response', (response) => {
 		if (response.status() >= 400) {

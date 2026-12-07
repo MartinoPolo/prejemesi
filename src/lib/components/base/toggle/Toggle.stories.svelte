@@ -19,8 +19,8 @@
 		const toggle = canvas.getByRole('button', { name: /toggle bold/i });
 		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		await userEvent.click(toggle);
-		await waitFor(() => {
-			expect(toggle).toHaveAttribute('aria-pressed', 'true');
+		await waitFor(async () => {
+			await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 		});
 	};
 
@@ -29,8 +29,8 @@
 		const toggle = canvas.getByRole('button', { name: /toggle bold/i });
 		await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 		await userEvent.click(toggle);
-		await waitFor(() => {
-			expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		await waitFor(async () => {
+			await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		});
 	};
 
@@ -49,12 +49,12 @@
 		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		toggle.focus();
 		await userEvent.keyboard(' ');
-		await waitFor(() => {
-			expect(toggle).toHaveAttribute('aria-pressed', 'true');
+		await waitFor(async () => {
+			await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 		});
 		await userEvent.keyboard(' ');
-		await waitFor(() => {
-			expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		await waitFor(async () => {
+			await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		});
 	};
 </script>

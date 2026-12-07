@@ -83,7 +83,7 @@
 		ongiftreserve: (gift: GiftForVisitor) => void;
 		ongiftunreserve: GiftUnreserveHandler;
 		onreservemodalclose: () => void;
-		onreserve: (input: ReserveGiftInput) => void;
+		onreserve: (input: ReserveGiftInput) => void | Promise<void>;
 		/** Optional – share/self-promote already sync the page via single-flight refreshes (issue #108). */
 		onshared?: () => void;
 		onmoderatorselfpromoted?: () => void;

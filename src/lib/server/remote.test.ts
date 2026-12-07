@@ -22,7 +22,12 @@ vi.mock('@sveltejs/kit', () => ({
 	}),
 }));
 
+vi.mock('$lib/observability/operational_failures.js', () => ({
+	reportOperationalFailure: vi.fn(),
+}));
+
 import { getRequestEvent } from '$app/server';
+import { reportOperationalFailure } from '$lib/observability/operational_failures.js';
 import {
 	guardedQuery,
 	guardedQueryWithArgs,
@@ -34,6 +39,7 @@ import {
 } from './remote.js';
 
 const mockGetRequestEvent = vi.mocked(getRequestEvent);
+const mockReportOperationalFailure = vi.mocked(reportOperationalFailure);
 
 const fakeUser = { id: 'user-1', email: 'test@example.com' } as unknown as User;
 const fakeSession = { id: 'session-1', userId: 'user-1' } as unknown as Session;
@@ -200,6 +206,38 @@ describe('singleFlightRefresh', () => {
 		resolveRefresh();
 		await result;
 		expect(settled).toBe(true);
+	});
+
+	it('resolves and reports the failure when the refresh rejects', async () => {
+		mockGetRequestEvent.mockReturnValue({
+			isRemoteRequest: true,
+		} as ReturnType<typeof getRequestEvent>);
+		const queryFunction = vi.fn(() => ({
+			refresh: vi.fn(() => Promise.reject(new Error('query failed'))),
+		}));
+
+		await expect(singleFlightRefresh(queryFunction, 'wishlist-1')).resolves.toBeUndefined();
+
+		expect(mockReportOperationalFailure).toHaveBeenCalledWith(
+			'database',
+			'single_flight_refresh_failed',
+		);
+	});
+
+	it('resolves and reports the failure when the query call throws', async () => {
+		mockGetRequestEvent.mockReturnValue({
+			isRemoteRequest: true,
+		} as ReturnType<typeof getRequestEvent>);
+		const queryFunction = vi.fn((): { refresh(): Promise<void> } => {
+			throw new Error('query unavailable');
+		});
+
+		await expect(singleFlightRefresh(queryFunction, 'wishlist-1')).resolves.toBeUndefined();
+
+		expect(mockReportOperationalFailure).toHaveBeenCalledWith(
+			'database',
+			'single_flight_refresh_failed',
+		);
 	});
 
 	it('does not refresh outside a remote request', async () => {

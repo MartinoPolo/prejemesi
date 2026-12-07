@@ -176,7 +176,7 @@ test('enabled language tooltip opens from keyboard focus and dismisses on blur',
 	await expect(tooltip).toBeVisible();
 	const descriptionId = await trigger.getAttribute('aria-describedby');
 	expect(descriptionId, 'the focused button references its tooltip').toBeTruthy();
-	await expect(tooltip.locator(`[id="${descriptionId}"]`)).toHaveText('Změnit jazyk');
+	await expect(tooltip.locator(`[id="${descriptionId!}"]`)).toHaveText('Změnit jazyk');
 	await expect(trigger).toHaveAccessibleDescription('Změnit jazyk');
 
 	await page.keyboard.press('Tab');

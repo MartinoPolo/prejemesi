@@ -101,7 +101,7 @@ test.describe('Authentication', () => {
 			request,
 			baseURL,
 		}) => {
-			const response = await request.post(`${baseURL}${protectedRequest.path}`, {
+			const response = await request.post(`${baseURL!}${protectedRequest.path}`, {
 				headers: { Origin: baseURL! },
 				data: protectedRequest.data,
 			});

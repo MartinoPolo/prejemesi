@@ -26,8 +26,21 @@ interface VerifyTurnstileTokenOptions {
 }
 
 interface TurnstileSiteverifyResponse {
-	success?: boolean;
-	'error-codes'?: string[];
+	success: boolean;
+	errorCodes: string[];
+}
+
+function parseSiteverifyResponse(body: unknown): TurnstileSiteverifyResponse | null {
+	if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+		return null;
+	}
+	const reportedErrorCodes: unknown = 'error-codes' in body ? body['error-codes'] : undefined;
+	return {
+		success: 'success' in body && body.success === true,
+		errorCodes: Array.isArray(reportedErrorCodes)
+			? reportedErrorCodes.filter((code): code is string => typeof code === 'string')
+			: [],
+	};
 }
 
 export function getTurnstileSecretKey(
@@ -72,16 +85,16 @@ export async function verifyTurnstileToken({
 			return { success: false, reason: 'unavailable' };
 		}
 
-		const result = (await response.json()) as TurnstileSiteverifyResponse;
-		if (result === null || typeof result !== 'object' || Array.isArray(result)) {
+		const result = parseSiteverifyResponse(await response.json());
+		if (result === null) {
 			reportOperationalFailure('turnstile', 'invalid_provider_response');
 			return { success: false, reason: 'unavailable' };
 		}
-		if (result.success === true) {
+		if (result.success) {
 			return { success: true };
 		}
 
-		const errorCodes = Array.isArray(result['error-codes']) ? result['error-codes'] : [];
+		const { errorCodes } = result;
 		if (
 			errorCodes.includes('missing-input-secret') ||
 			errorCodes.includes('invalid-input-secret') ||

@@ -217,7 +217,7 @@ const OUTCOME_CHECKS: Record<
 		const viewport = page.viewportSize()!;
 		for (const badge of await popover(page).getByRole('listitem').all()) {
 			const box = (await badge.boundingBox())!;
-			const label = await badge.textContent();
+			const label = (await badge.textContent()) ?? 'A category badge';
 			expect(box.x, `${label} starts inside the viewport`).toBeGreaterThanOrEqual(0);
 			expect(box.y, `${label} starts inside the viewport`).toBeGreaterThanOrEqual(0);
 			expect(box.x + box.width, `${label} ends inside the viewport`).toBeLessThanOrEqual(
