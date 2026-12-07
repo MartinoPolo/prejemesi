@@ -109,7 +109,7 @@ Vite uses ordinary port auto-increment when 8300 or an explicit `--port` is occu
 | `pnpm run check:all` | Full suite: format + oxlint + stylelint + fallow + vykání + svelte-check + eslint |
 | `pnpm run check:vykani` | Fails if Czech copy slips into tykání (informal address) |
 | `pnpm run lint` | OxLint |
-| `pnpm run lint:eslint` | ESLint (type-aware; local content cache, CI lints uncached) |
+| `pnpm run lint:eslint` | ESLint (type-aware, content cache) |
 | `pnpm run lint:css` | Stylelint for CSS and Svelte |
 | `pnpm run format` | Format with Prettier (content cache) |
 | `pnpm run fallow:audit` | Fallow dead-code / boundary audit (JSON) |
